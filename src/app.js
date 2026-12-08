@@ -650,7 +650,7 @@ async function persistAndBroadcastGraphState(state) {
   return await enqueue(async () => {
     // Save the complete Desmos state to Supabase.
     const { data, error } = await supabase.rpc(
-      'save_collab_room_state',
+      'save_collab_room_graph_state',
       {
         p_room_id: currentRoomId,
         p_state: snapshot
