@@ -1,5 +1,5 @@
 import { defineConfig } from 'vite';
 
-export default defineConfig({
-  base: '/Desmos-Project/'
-});
+export default defineConfig(({ command }) => ({
+  base: command === 'serve' ? '/' : '/Desmos-Project/',
+}));
