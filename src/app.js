@@ -888,7 +888,7 @@ async function exportToDesmos() {
     const serialized = JSON.stringify(exportState);
     const code = `Calc.setState(${serialized});`;
     await navigator.clipboard.writeText(code);
-    window.open('https://www.desmos.com/calculator', '_blank', 'noopener');
+    window.open('https://www.desmos.com/calculator/pudx9wtney', '_blank', 'noopener');
     showToast('Graph state copied. Open Desmos Console and paste the code.');
   } catch (error) {
     console.error(error);
