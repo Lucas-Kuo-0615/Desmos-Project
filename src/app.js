@@ -54,6 +54,8 @@ let sendQueue = Promise.resolve();
 let lastExpressions = new Map();
 let lastExpressionRevisions = new Map();
 let lastViewFingerprint = '';
+let lastExpressionStructureFingerprint = '';
+let structureSyncTimer = null;
 let pendingViewport = null;
 let toastTimer = null;
 let activeCollaborator = null;
@@ -177,11 +179,42 @@ function toDesmosApiState(state) {
   return copy;
 }
 
+function getExpressionStructureFingerprint(state) {
+  const expressions = Array.isArray(state?.expressions)
+    ? state.expressions
+    : state?.expressions?.list || [];
+
+  // Preserve array order and folder hierarchy.
+  // Deliberately exclude equation contents such as latex.
+  const structure = expressions.map(item => ({
+    id: item.id ?? null,
+    type: item.type ?? 'expression',
+    folderId: item.folderId ?? null,
+    title: item.title ?? null,
+    collapsed: item.collapsed ?? null,
+    hidden: item.hidden ?? null,
+    secret: item.secret ?? null,
+    memberIds: item.memberIds ?? null
+  }));
+
+  return stableStringify(structure);
+}
+
 function refreshBaselines() {
   if (!calculator) return;
+
+  const state = calculator.getState();
+
   lastExpressions = mapExpressions(calculator.getExpressions());
-  lastExpressionRevisions = new Map([...lastExpressions.keys()].map((id) => [id, currentRevision]));
-  lastViewFingerprint = stableStringify(stripExpressions(calculator.getState()));
+
+  lastExpressionRevisions = new Map(
+    [...lastExpressions.keys()].map(id => [id, currentRevision])
+  );
+
+  lastViewFingerprint = stableStringify(stripExpressions(state));
+
+  lastExpressionStructureFingerprint =
+    getExpressionStructureFingerprint(state);
 }
 
 function applyFullState(state) {
@@ -438,23 +471,57 @@ async function initialise() {
 
 function onCalculatorChange(eventName, event) {
   if (!calculator) return;
-  // Programmatic Desmos changes include remote operations. Do not rebuild the
-  // entire baseline here: that could accidentally mark a user's still-pending
-  // local keystrokes as already synchronized. Remote handlers update the
-  // specific expression baseline that they apply.
+
   if (isApplyingRemote || !event?.isUserInitiated) return;
+
   if (!currentRoomId) {
     refreshBaselines();
     return;
   }
 
-  window.clearTimeout(localChangeTimer);
-  localChangeTimer = window.setTimeout(() => flushLocalChanges(), 90);
+  const currentState = calculator.getState();
 
-  const currentViewFingerprint = stableStringify(stripExpressions(calculator.getState()));
+  // Detect reordering, folder movement, and folder changes.
+  const currentStructureFingerprint =
+    getExpressionStructureFingerprint(currentState);
+
+  const structureChanged =
+    currentStructureFingerprint !== lastExpressionStructureFingerprint;
+
+  if (structureChanged) {
+    // Structural changes must use full-state synchronization.
+    // Do not send separate expression operations for the same change.
+    window.clearTimeout(localChangeTimer);
+    window.clearTimeout(viewSaveTimer);
+    window.clearTimeout(structureSyncTimer);
+
+    setSaveLabel('Saving folder / expression layout…');
+
+    structureSyncTimer = window.setTimeout(async () => {
+      const latestState = calculator.getState();
+
+      await persistAndBroadcastGraphState(latestState);
+    }, 250);
+
+    return;
+  }
+
+  // Normal equation edits continue using incremental synchronization.
+  window.clearTimeout(localChangeTimer);
+  localChangeTimer = window.setTimeout(
+    () => void flushLocalChanges(),
+    90
+  );
+
+  const currentViewFingerprint =
+    stableStringify(stripExpressions(currentState));
+
   if (currentViewFingerprint !== lastViewFingerprint) {
     window.clearTimeout(viewSaveTimer);
-    viewSaveTimer = window.setTimeout(() => persistViewState(), 180);
+    viewSaveTimer = window.setTimeout(
+      () => persistViewState(),
+      180
+    );
   }
 }
 
@@ -601,6 +668,8 @@ async function persistAndBroadcastGraphState(state) {
       [...lastExpressions.keys()].map(id => [id, revision])
     );
     lastViewFingerprint = stableStringify(stripExpressions(snapshot));
+    lastExpressionStructureFingerprint =
+      getExpressionStructureFingerprint(snapshot);
 
     // Broadcast the complete graph to other collaborators.
     await channel.send({
