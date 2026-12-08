@@ -295,6 +295,68 @@ async function loadDesmos() {
   });
 }
 
+const DESMOS_IMAGE_BUCKET = 'desmos-images';
+const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
+
+const IMAGE_EXTENSIONS = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif'
+};
+
+async function uploadDesmosImage(file, callback) {
+  try {
+    if (!supabase) {
+      throw new Error('Supabase is not connected.');
+    }
+
+    if (!currentRoomId) {
+      throw new Error('Please join a room before uploading images.');
+    }
+
+    const extension = IMAGE_EXTENSIONS[file.type];
+
+    if (!extension) {
+      throw new Error('Only PNG, JPG, WebP and GIF images are supported.');
+    }
+
+    if (file.size > MAX_IMAGE_SIZE) {
+      throw new Error('Image size must not exceed 5 MB.');
+    }
+
+    // Keep images grouped by room, with a unique filename.
+    const filePath = `${currentRoomId}/${safeRandomId()}.${extension}`;
+
+    const { data, error } = await supabase.storage
+      .from(DESMOS_IMAGE_BUCKET)
+      .upload(filePath, file, {
+        cacheControl: '3600',
+        contentType: file.type,
+        upsert: false
+      });
+
+    if (error) throw error;
+
+    const { data: publicData } = supabase.storage
+      .from(DESMOS_IMAGE_BUCKET)
+      .getPublicUrl(data.path);
+
+    if (!publicData?.publicUrl) {
+      throw new Error('Could not generate the image URL.');
+    }
+
+    // Tell Desmos to use the remote image URL.
+    callback(null, publicData.publicUrl);
+
+    showToast('Image uploaded successfully.');
+  } catch (error) {
+    console.error('Desmos image upload failed:', error);
+    showToast(`Image upload failed: ${error.message}`);
+    callback(error);
+  }
+}
+
 async function initialise() {
   if (!configReady) {
     setConnection('offline', 'Configuration needed');
@@ -321,6 +383,7 @@ async function initialise() {
       notes: true,
       sliders: true,
       images: true,
+      imageUploadCallback: uploadDesmosImage,
       autosize: true
     });
 
