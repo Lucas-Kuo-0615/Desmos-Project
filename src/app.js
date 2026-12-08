@@ -157,6 +157,26 @@ function stripExpressions(state) {
   return copy;
 }
 
+// Convert the database graph state into the format
+// expected by the Desmos Calculator API.
+function toDesmosApiState(state) {
+  const copy = structuredClone(state || {});
+  const expressions = copy.expressions;
+
+  if (Array.isArray(expressions)) {
+    copy.expressions = { list: expressions };
+  } else if (expressions && typeof expressions === 'object') {
+    copy.expressions = {
+      ...expressions,
+      list: Array.isArray(expressions.list) ? expressions.list : []
+    };
+  } else {
+    copy.expressions = { list: [] };
+  }
+
+  return copy;
+}
+
 function refreshBaselines() {
   if (!calculator) return;
   lastExpressions = mapExpressions(calculator.getExpressions());
@@ -168,7 +188,9 @@ function applyFullState(state) {
   if (!calculator || !state) return;
   isApplyingRemote = true;
   try {
-    calculator.setState(state, { allowUndo: true });
+    // calculator.setState(state, { allowUndo: true });
+    const desmosState = toDesmosApiState(state);
+    calculator.setState(desmosState, { allowUndo: true });
     refreshBaselines();
   } finally {
     // Desmos emits programmatic change events asynchronously in some cases.
@@ -198,11 +220,16 @@ function applyCanonicalSnapshotPreservingLocal(state) {
 
   isApplyingRemote = true;
   try {
-    calculator.setState(state, { allowUndo: true });
-    const serverExpressions = mapExpressions(state.expressions?.list || []);
+    // calculator.setState(state, { allowUndo: true });
+    // const serverExpressions = mapExpressions(state.expressions?.list || []);
+    const desmosState = toDesmosApiState(state);
+
+    calculator.setState(desmosState, { allowUndo: true });
+
+    const serverExpressions = mapExpressions(desmosState.expressions.list);
     lastExpressions = serverExpressions;
     lastExpressionRevisions = new Map([...serverExpressions.keys()].map((id) => [id, currentRevision]));
-    lastViewFingerprint = stableStringify(stripExpressions(state));
+    lastViewFingerprint = stableStringify(stripExpressions(desmosState));
 
     // Re-apply the unsent local expression changes on top of the snapshot.
     for (const operation of dirtyOperations) {
