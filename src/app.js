@@ -349,12 +349,41 @@ async function uploadDesmosImage(file, callback) {
     // Tell Desmos to use the remote image URL.
     callback(null, publicData.publicUrl);
 
-    showToast('Image uploaded successfully.');
+    showToast('Image uploaded. Syncing to room...');
+    void syncUploadedImageToRoom(publicData.publicUrl);
   } catch (error) {
     console.error('Desmos image upload failed:', error);
     showToast(`Image upload failed: ${error.message}`);
     callback(error);
   }
+}
+
+async function syncUploadedImageToRoom(imageUrl) {
+  // Desmos updates its graph state after the upload callback returns.
+  // Wait until the uploaded URL actually appears in that state.
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    await new Promise(resolve => window.setTimeout(resolve, 100));
+
+    if (!calculator || !currentRoomId || !channel) return;
+
+    const state = calculator.getState();
+
+    if (JSON.stringify(state).includes(imageUrl)) {
+      const success = await persistAndBroadcastGraphState(state);
+
+      if (success) {
+        showToast('Image synced to all collaborators.');
+      } else {
+        showToast('Image uploaded, but synchronization failed.');
+      }
+
+      return;
+    }
+  }
+
+  showToast(
+    'Image uploaded, but Desmos state was not detected. Please try again.'
+  );
 }
 
 async function initialise() {
@@ -545,6 +574,50 @@ async function persistViewState() {
   });
 }
 
+
+async function persistAndBroadcastGraphState(state) {
+  if (!calculator || !currentRoomId || !channel) return false;
+
+  const snapshot = structuredClone(state || calculator.getState());
+
+  return await enqueue(async () => {
+    // Save the complete Desmos state to Supabase.
+    const { data, error } = await supabase.rpc(
+      'save_collab_room_state',
+      {
+        p_room_id: currentRoomId,
+        p_state: snapshot
+      }
+    );
+
+    if (error) throw error;
+
+    const revision = Number(data.revision);
+    currentRevision = Math.max(currentRevision, revision);
+
+    // Update local synchronization baselines.
+    lastExpressions = mapExpressions(calculator.getExpressions());
+    lastExpressionRevisions = new Map(
+      [...lastExpressions.keys()].map(id => [id, revision])
+    );
+    lastViewFingerprint = stableStringify(stripExpressions(snapshot));
+
+    // Broadcast the complete graph to other collaborators.
+    await channel.send({
+      type: 'broadcast',
+      event: 'graph_state',
+      payload: {
+        clientId,
+        revision,
+        state: snapshot
+      }
+    });
+
+    setSaveLabel('All changes saved');
+  });
+}
+
+
 async function handleExpressionBroadcast(payload) {
   if (!payload || payload.clientId === clientId) return;
   const revision = Number(payload.revision);
@@ -581,6 +654,40 @@ async function handleExpressionBroadcast(payload) {
     }, 100);
   }
 }
+
+
+async function handleGraphStateBroadcast(payload) {
+  if (!payload || payload.clientId === clientId || !calculator) {
+    return;
+  }
+
+  const revision = Number(payload.revision);
+
+  if (!Number.isFinite(revision) || revision <= currentRevision) {
+    return;
+  }
+
+  // If an event was missed, retrieve the latest state from Supabase.
+  if (revision !== currentRevision + 1) {
+    await recoverRoomState();
+    return;
+  }
+
+  if (!payload.state) return;
+
+  try {
+    currentRevision = revision;
+
+    // Load the complete graph, including uploaded images.
+    applyCanonicalSnapshotPreservingLocal(payload.state);
+
+    setSaveLabel('Live — graph state received');
+  } catch (error) {
+    console.error('Could not apply graph state:', error);
+    await recoverRoomState();
+  }
+}
+
 
 async function handleViewportBroadcast(payload) {
   if (!payload || payload.clientId === clientId) return;
@@ -676,8 +783,12 @@ async function joinRoom(roomId) {
     });
 
     channel
-      .on('broadcast', { event: 'expression_op' }, ({ payload }) => void handleExpressionBroadcast(payload))
-      .on('broadcast', { event: 'viewport' }, ({ payload }) => void handleViewportBroadcast(payload))
+      .on('broadcast', { event: 'expression_op' },
+        ({ payload }) => void handleExpressionBroadcast(payload))
+      .on('broadcast', { event: 'viewport' },
+        ({ payload }) => void handleViewportBroadcast(payload))
+      .on('broadcast', { event: 'graph_state' },
+        ({ payload }) => void handleGraphStateBroadcast(payload))
       .on('presence', { event: 'sync' }, updatePresence)
       .on('presence', { event: 'join' }, updatePresence)
       .on('presence', { event: 'leave' }, updatePresence);
