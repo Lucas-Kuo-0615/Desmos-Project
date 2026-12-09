@@ -212,12 +212,26 @@ function toDesmosExpressions(items, overrideItem = null) {
           ...raw,
           id: item.id,
           type: 'table',
-          columns: (content.columns || originalColumns).map((column, index) => ({
-            ...(originalColumns[index] || {}),
-            ...column,
-            hidden: Boolean(content.hidden ?? column.hidden ?? originalColumns[index]?.hidden ?? false),
-            dragMode: window.Desmos?.DragModes?.NONE || 'NONE'
-          })),
+          columns: (content.columns || originalColumns).map((column, index) => {
+            const mergedColumn = {
+              ...(originalColumns[index] || {}),
+              ...(column || {}),
+              hidden: Boolean(content.hidden ?? column?.hidden ?? originalColumns[index]?.hidden ?? false),
+              dragMode: window.Desmos?.DragModes?.NONE || 'NONE'
+            };
+            // Desmos expects every explicit table cell to be a LaTeX string.
+            // Older/migrated room data may contain numbers (e.g. 3), which
+            // makes Calc.setState fail while parsing the entire graph.
+            if (mergedColumn.latex !== undefined && mergedColumn.latex !== null) {
+              mergedColumn.latex = String(mergedColumn.latex);
+            }
+            if (Array.isArray(mergedColumn.values)) {
+              mergedColumn.values = mergedColumn.values.map((value) =>
+                value === null || value === undefined ? '' : String(value)
+              );
+            }
+            return mergedColumn;
+          }),
           ...parent
         };
       }
@@ -226,7 +240,9 @@ function toDesmosExpressions(items, overrideItem = null) {
           ...raw,
           id: item.id,
           type: 'expression',
-          latex: (content.variable || 'a') + '=' + Number(content.value ?? 1),
+          // Slider expressions use LaTeX text, while slider bounds must
+          // also be serialized as strings in Desmos graph state.
+          latex: String(content.variable || 'a') + '=' + String(Number(content.value ?? 1)),
           sliderBounds: {
             min: String(content.min ?? 0),
             max: String(content.max ?? 10),
@@ -243,7 +259,7 @@ function toDesmosExpressions(items, overrideItem = null) {
         ...raw,
         id: item.id,
         type: 'expression',
-        latex: content.latex ?? raw.latex ?? '',
+        latex: String(content.latex ?? raw.latex ?? ''),
         color: content.color || raw.color || '#326fd1',
         lineWidth: Number(content.lineWidth ?? raw.lineWidth ?? 2.5),
         lineOpacity: Number(content.lineOpacity ?? raw.lineOpacity ?? 0.9),
