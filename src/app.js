@@ -1548,48 +1548,26 @@ function returnHome() {
 }
 
 async function exportToDesmos() {
-  if (!currentRoomId) return;
+  if (!currentRoomId || !calculator) return;
   try {
-    const result = await supabase.rpc('get_collab_room', { p_room_id: currentRoomId });
-    if (result.error) throw result.error;
-    const exportState = structuredClone(result.data.graph_state || {});
-    exportState.expressions = {
-      list: toDesmosExpressions(managerItems).map(normalizeDesmosExpressionState)
-    };
-
-    // Final safety pass over every expression, including data migrated from
-    // old Desmos states, before asking the standalone calculator to parse it.
-    const unsafeFields = [];
-    for (const expression of exportState.expressions.list) {
-      for (const key of ['latex', 'text', 'label', 'labelSize']) {
-        if (key in expression && expression[key] !== null && typeof expression[key] !== 'string') {
-          unsafeFields.push((expression.id || 'unknown') + '.' + key);
-        }
-      }
-      for (const [boundName, boundKeys] of [
-        ['sliderBounds', ['min', 'max', 'step']],
-        ['parametricDomain', ['min', 'max']],
-        ['polarDomain', ['min', 'max']]
-      ]) {
-        const bounds = expression[boundName];
-        if (bounds && boundKeys.some((key) => bounds[key] !== undefined && typeof bounds[key] !== 'string')) {
-          unsafeFields.push((expression.id || 'unknown') + '.' + boundName);
-        }
-      }
-    }
-    if (unsafeFields.length) {
-      throw new Error('Export contains invalid numeric LaTeX fields: ' + unsafeFields.join(', '));
+    // Desmos Graph State is an opaque, internal format. Do not construct it
+    // from the public setExpression() payloads or the database's normalized
+    // manager rows. Export the exact state produced by the live calculator.
+    const exportState = calculator.getState();
+    if (!exportState || !exportState.expressions || !Array.isArray(exportState.expressions.list)) {
+      throw new Error('The Desmos calculator has not finished loading its graph state. Please wait for the graph to finish rendering, then try again.');
     }
 
-    await navigator.clipboard.writeText('Calc.setState(' + JSON.stringify(exportState) + ');');
+    const exportCode = 'Calc.setState(' + JSON.stringify(exportState) + ');';
+    await navigator.clipboard.writeText(exportCode);
     window.open('https://www.desmos.com/calculator', '_blank', 'noopener');
-    showToast('Graph state copied. Open Desmos Console and paste the code.');
+    showToast('Native Desmos graph state copied. Open Desmos Console and paste the code.');
   } catch (error) {
+    console.error('Export to Desmos failed:', error);
     showToast('Export failed: ' + error.message);
   }
   elements.roomMenu.hidden = true;
 }
-
 async function deleteCurrentRoom() {
   if (!currentRoomId || !identifyCollaborator()) return;
   if (!window.confirm('Delete ' + (currentRoomName || 'this room') + ' permanently? This cannot be undone.')) return;
