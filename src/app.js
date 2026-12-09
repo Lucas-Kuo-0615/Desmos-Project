@@ -62,6 +62,8 @@ let activeCollaborator = null;
 let currentRoomName = '';
 let roomEditorMap = {};
 const RECENT_ROOM_KEY = 'collab-desmos-recent-room';
+const LOCAL_VIEWPORT_KEY_PREFIX = 'collab-desmos-viewport:';
+let defaultViewportBounds = null;
 
 const safeRandomId = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : `client-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 const clientId = getSessionValue('collab-desmos-client-id', safeRandomId());
@@ -200,6 +202,65 @@ function getExpressionStructureFingerprint(state) {
   return stableStringify(structure);
 }
 
+function isValidViewportBounds(bounds) {
+  if (!bounds) return false;
+
+  const values = [
+    bounds.left,
+    bounds.right,
+    bounds.bottom,
+    bounds.top
+  ];
+
+  return values.every(Number.isFinite) &&
+    bounds.right > bounds.left &&
+    bounds.top > bounds.bottom;
+}
+
+function getCurrentViewportBounds() {
+  const bounds = calculator?.graphpaperBounds?.mathCoordinates;
+
+  if (!bounds) return null;
+
+  const result = {
+    left: bounds.left,
+    right: bounds.right,
+    bottom: bounds.bottom,
+    top: bounds.top
+  };
+
+  return isValidViewportBounds(result) ? result : null;
+}
+
+function getSavedLocalViewport(roomId) {
+  try {
+    const saved = localStorage.getItem(
+      `${LOCAL_VIEWPORT_KEY_PREFIX}${roomId}`
+    );
+
+    if (!saved) return null;
+
+    const bounds = JSON.parse(saved);
+
+    return isValidViewportBounds(bounds) ? bounds : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveLocalViewport(roomId, bounds) {
+  if (!roomId || !isValidViewportBounds(bounds)) return;
+
+  try {
+    localStorage.setItem(
+      `${LOCAL_VIEWPORT_KEY_PREFIX}${roomId}`,
+      JSON.stringify(bounds)
+    );
+  } catch (error) {
+    console.warn('Could not save local viewport:', error);
+  }
+}
+
 function refreshBaselines() {
   if (!calculator) return;
 
@@ -217,16 +278,26 @@ function refreshBaselines() {
     getExpressionStructureFingerprint(state);
 }
 
-function applyFullState(state) {
+function applyFullState(
+  state,
+  viewportToRestore = getCurrentViewportBounds()
+) {
   if (!calculator || !state) return;
+
   isApplyingRemote = true;
+
   try {
-    // calculator.setState(state, { allowUndo: true });
     const desmosState = toDesmosApiState(state);
+
     calculator.setState(desmosState, { allowUndo: true });
+
+    // Restore this browser's own viewport instead of the shared one.
+    if (isValidViewportBounds(viewportToRestore)) {
+      calculator.setMathBounds(viewportToRestore);
+    }
+
     refreshBaselines();
   } finally {
-    // Desmos emits programmatic change events asynchronously in some cases.
     window.setTimeout(() => {
       isApplyingRemote = false;
       refreshBaselines();
@@ -236,6 +307,7 @@ function applyFullState(state) {
 
 function applyCanonicalSnapshotPreservingLocal(state) {
   if (!calculator || !state) return;
+  const localViewport = getCurrentViewportBounds();
 
   // Keep local edits that have not reached the database yet while reconciling
   // a missed-event/reconnect snapshot from the canonical server state.
@@ -259,10 +331,16 @@ function applyCanonicalSnapshotPreservingLocal(state) {
 
     calculator.setState(desmosState, { allowUndo: true });
 
+    // Keep the receiving user's own graph window.
+    if (isValidViewportBounds(localViewport)) {
+      calculator.setMathBounds(localViewport);
+    }
     const serverExpressions = mapExpressions(desmosState.expressions.list);
     lastExpressions = serverExpressions;
     lastExpressionRevisions = new Map([...serverExpressions.keys()].map((id) => [id, currentRevision]));
-    lastViewFingerprint = stableStringify(stripExpressions(desmosState));
+    lastViewFingerprint = stableStringify(
+      stripExpressions(calculator.getState())
+    );
 
     // Re-apply the unsent local expression changes on top of the snapshot.
     for (const operation of dirtyOperations) {
@@ -527,16 +605,17 @@ function onCalculatorChange(eventName, event) {
 
 function onViewportChange() {
   if (!currentRoomId || isApplyingRemote || !calculator) return;
-  const bounds = calculator.graphpaperBounds?.mathCoordinates;
+
+  const bounds = getCurrentViewportBounds();
+
   if (!bounds) return;
-  pendingViewport = {
-    left: bounds.left,
-    right: bounds.right,
-    bottom: bounds.bottom,
-    top: bounds.top
-  };
-  window.clearTimeout(viewSaveTimer);
-  viewSaveTimer = window.setTimeout(() => persistViewState(), 180);
+
+  // Save only in this browser. Never broadcast viewport changes.
+  saveLocalViewport(currentRoomId, bounds);
+
+  lastViewFingerprint = stableStringify(
+    stripExpressions(calculator.getState())
+  );
 }
 
 async function flushLocalChanges() {
@@ -758,29 +837,29 @@ async function handleGraphStateBroadcast(payload) {
 }
 
 
-async function handleViewportBroadcast(payload) {
-  if (!payload || payload.clientId === clientId) return;
-  const revision = Number(payload.revision);
-  if (!Number.isFinite(revision) || revision <= currentRevision) return;
-  if (revision !== currentRevision + 1) {
-    await recoverRoomState();
-    return;
-  }
+// async function handleViewportBroadcast(payload) {
+//   if (!payload || payload.clientId === clientId) return;
+//   const revision = Number(payload.revision);
+//   if (!Number.isFinite(revision) || revision <= currentRevision) return;
+//   if (revision !== currentRevision + 1) {
+//     await recoverRoomState();
+//     return;
+//   }
 
-  const b = payload.bounds;
-  if (!b || !(b.right > b.left) || !(b.top > b.bottom)) return;
-  isApplyingRemote = true;
-  try {
-    calculator.setMathBounds(b);
-    currentRevision = revision;
-    lastViewFingerprint = stableStringify(stripExpressions(calculator.getState()));
-    setSaveLabel('Live — view synced');
-  } finally {
-    window.setTimeout(() => {
-      isApplyingRemote = false;
-    }, 100);
-  }
-}
+//   const b = payload.bounds;
+//   if (!b || !(b.right > b.left) || !(b.top > b.bottom)) return;
+//   isApplyingRemote = true;
+//   try {
+//     calculator.setMathBounds(b);
+//     currentRevision = revision;
+//     lastViewFingerprint = stableStringify(stripExpressions(calculator.getState()));
+//     setSaveLabel('Live — view synced');
+//   } finally {
+//     window.setTimeout(() => {
+//       isApplyingRemote = false;
+//     }, 100);
+//   }
+// }
 
 function updatePresence() {
   if (!channel) return;
@@ -822,13 +901,30 @@ async function joinRoom(roomId) {
     elements.roomMenuButton.disabled = true;
 
     const cleanId = String(roomId).trim();
+    const savedViewport = getSavedLocalViewport(cleanId);
+
+    const fallbackViewport =
+      defaultViewportBounds || getCurrentViewportBounds();
+
+    if (!defaultViewportBounds && fallbackViewport) {
+      defaultViewportBounds = fallbackViewport;
+    }
+
+    const localViewport = savedViewport || fallbackViewport;
     const firstState = await supabase.rpc('get_collab_room', { p_room_id: cleanId });
     if (firstState.error) throw firstState.error;
     if (!firstState.data) throw new Error('Room not found. The invitation link may be invalid.');
 
     currentRoomId = cleanId;
     currentRevision = Number(firstState.data.revision);
-    applyFullState(firstState.data.graph_state);
+    applyFullState(
+      firstState.data.graph_state,
+      localViewport
+    );
+
+    if (localViewport) {
+      saveLocalViewport(cleanId, localViewport);
+    }
     elements.workspace.classList.add('ready');
     resizeCalculator();
     elements.roomLabel.textContent = `Room ${cleanId.slice(0, 8)}`;
@@ -854,8 +950,6 @@ async function joinRoom(roomId) {
     channel
       .on('broadcast', { event: 'expression_op' },
         ({ payload }) => void handleExpressionBroadcast(payload))
-      .on('broadcast', { event: 'viewport' },
-        ({ payload }) => void handleViewportBroadcast(payload))
       .on('broadcast', { event: 'graph_state' },
         ({ payload }) => void handleGraphStateBroadcast(payload))
       .on('presence', { event: 'sync' }, updatePresence)
