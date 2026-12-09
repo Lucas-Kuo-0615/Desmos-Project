@@ -247,6 +247,7 @@ function toDesmosExpressions(items, overrideItem = null) {
         lineWidth: Number(content.lineWidth ?? raw.lineWidth ?? 2.5),
         lineOpacity: Number(content.lineOpacity ?? raw.lineOpacity ?? 0.9),
         lineStyle: styles[styleName] || styleName,
+        hidden: Boolean(content.hidden ?? raw.hidden ?? false),
         dragMode: window.Desmos?.DragModes?.NONE || 'NONE',
         ...parent
       };
@@ -429,6 +430,40 @@ function makeButton(label, className, onClick) {
   return button;
 }
 
+async function toggleExpressionVisibility(item, button) {
+  if (!item || item.kind !== 'expression' || !currentRoomId) return;
+  const wasHidden = Boolean(item.content?.hidden ?? item.content?.desmos?.hidden ?? false);
+  const nextHidden = !wasHidden;
+  button.disabled = true;
+  button.textContent = nextHidden ? 'Hiding…' : 'Showing…';
+
+  try {
+    const result = await callRpc('collab_manager_set_expression_visibility', {
+      p_room_id: currentRoomId,
+      p_item_id: item.id,
+      p_hidden: nextHidden
+    });
+    const savedItem = result?.item;
+    if (!savedItem?.id) throw new Error('The server did not return the updated expression.');
+    const index = managerItems.findIndex((entry) => entry.id === item.id);
+    if (index >= 0) managerItems[index] = { ...managerItems[index], ...savedItem };
+    managerRevision = Number(result?.revision || managerRevision);
+    renderItemList();
+    renderGraph();
+    await channel?.send({
+      type: 'broadcast',
+      event: 'manager_changed',
+      payload: { itemId: item.id, hidden: nextHidden, revision: managerRevision }
+    });
+    showToast(nextHidden ? 'Expression hidden.' : 'Expression shown.');
+  } catch (error) {
+    console.error('Could not update expression visibility:', error);
+    button.disabled = false;
+    button.textContent = wasHidden ? 'Show' : 'Hide';
+    showToast(error.message || 'Could not change expression visibility.');
+  }
+}
+
 function renderItemList() {
   elements.itemList.replaceChildren();
   const items = directChildren(currentFolderId);
@@ -497,6 +532,16 @@ function renderItemList() {
       actions.appendChild(lockNote);
     } else {
       actions.appendChild(makeButton(item.kind === 'slider' ? 'Settings' : 'Edit', 'button button-quiet', () => void openEditor(item.id)));
+    }
+    if (item.kind === 'expression') {
+      const hidden = Boolean(item.content?.hidden ?? item.content?.desmos?.hidden ?? false);
+      const visibilityButton = makeButton(hidden ? 'Show' : 'Hide', 'button button-visibility', () => {
+        void toggleExpressionVisibility(item, visibilityButton);
+      });
+      visibilityButton.title = hidden ? 'Show this expression on the graph' : 'Hide this expression from the graph';
+      visibilityButton.setAttribute('aria-pressed', String(!hidden));
+      visibilityButton.disabled = Boolean(lock && lock.clientId !== clientId);
+      actions.appendChild(visibilityButton);
     }
     if (item.kind === 'folder') {
       actions.appendChild(makeButton('Open', 'button button-quiet', () => {

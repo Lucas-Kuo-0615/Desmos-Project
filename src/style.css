@@ -293,3 +293,13 @@ h1 span { color: #3976d7; }
   .order-item-row { grid-template-columns: 34px minmax(78px, 104px) minmax(0, 1fr); gap: 8px; padding: 9px; }
   .order-item-details strong { white-space: normal; }
 }
+
+/* Expression visibility controls and manager toolbar alignment */
+.items-heading-main { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.items-heading-main > div { min-width: 0; }
+.button-visibility { min-width: 62px; border: 1px solid #dce6f5; background: #f5f8fd; color: #4c6c9c; }
+.button-visibility:hover:not(:disabled) { border-color: #b9ccec; background: #edf4ff; }
+.button-visibility:disabled { opacity: .45; cursor: not-allowed; }
+@media (max-width: 650px) {
+  .items-heading-main { width: 100%; justify-content: space-between; gap: 10px; }
+}
