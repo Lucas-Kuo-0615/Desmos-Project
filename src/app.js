@@ -215,6 +215,7 @@ function toDesmosExpressions(items, overrideItem = null) {
           columns: (content.columns || originalColumns).map((column, index) => ({
             ...(originalColumns[index] || {}),
             ...column,
+            hidden: Boolean(content.hidden ?? column.hidden ?? originalColumns[index]?.hidden ?? false),
             dragMode: window.Desmos?.DragModes?.NONE || 'NONE'
           })),
           ...parent
@@ -430,21 +431,42 @@ function makeButton(label, className, onClick) {
   return button;
 }
 
-async function toggleExpressionVisibility(item, button) {
-  if (!item || item.kind !== 'expression' || !currentRoomId) return;
-  const wasHidden = Boolean(item.content?.hidden ?? item.content?.desmos?.hidden ?? false);
+async function toggleItemVisibility(item, button) {
+  if (!item || !['expression', 'table'].includes(item.kind) || !currentRoomId) return;
+  const tableColumns = item.kind === 'table'
+    ? (item.content?.columns || item.content?.desmos?.columns || [])
+    : [];
+  const legacyTableHidden = tableColumns.length > 0 && tableColumns.every((column) => column.hidden === true);
+  const wasHidden = Boolean(item.content?.hidden ?? item.content?.desmos?.hidden ?? legacyTableHidden);
   const nextHidden = !wasHidden;
   button.disabled = true;
   button.textContent = nextHidden ? 'Hiding…' : 'Showing…';
 
+  let lockAcquired = false;
   try {
-    const result = await callRpc('collab_manager_set_expression_visibility', {
+    lockAcquired = await acquireItemLock(item.id);
+    if (!lockAcquired) {
+      button.disabled = false;
+      return;
+    }
+
+    const content = {
+      ...(item.content || {}),
+      hidden: nextHidden
+    };
+    const result = await callRpc('collab_manager_save_item', {
       p_room_id: currentRoomId,
       p_item_id: item.id,
-      p_hidden: nextHidden
+      p_kind: item.kind,
+      p_title: item.title || '',
+      p_parent_id: item.parentId || null,
+      p_content: content,
+      p_sort_order: Number(item.sortOrder || 0),
+      p_client_id: clientId,
+      p_editor_name: activeCollaborator?.name || elements.displayName.value || 'Teammate'
     });
     const savedItem = result?.item;
-    if (!savedItem?.id) throw new Error('The server did not return the updated expression.');
+    if (!savedItem?.id) throw new Error('The server did not return the updated item.');
     const index = managerItems.findIndex((entry) => entry.id === item.id);
     if (index >= 0) managerItems[index] = { ...managerItems[index], ...savedItem };
     managerRevision = Number(result?.revision || managerRevision);
@@ -455,12 +477,18 @@ async function toggleExpressionVisibility(item, button) {
       event: 'manager_changed',
       payload: { itemId: item.id, hidden: nextHidden, revision: managerRevision }
     });
-    showToast(nextHidden ? 'Expression hidden.' : 'Expression shown.');
+    showToast(nextHidden ? 'Item hidden.' : 'Item shown.');
   } catch (error) {
-    console.error('Could not update expression visibility:', error);
-    button.disabled = false;
-    button.textContent = wasHidden ? 'Show' : 'Hide';
-    showToast(error.message || 'Could not change expression visibility.');
+    console.error('Could not update item visibility:', error);
+    showToast(error.message || 'Could not change item visibility.');
+    const retryButton = Array.from(elements.itemList.querySelectorAll('button'))
+      .find((candidate) => candidate.dataset.visibilityItemId === item.id);
+    if (retryButton) {
+      retryButton.disabled = false;
+      retryButton.textContent = wasHidden ? 'Show' : 'Hide';
+    }
+  } finally {
+    if (lockAcquired) await releaseItemLock(item.id);
   }
 }
 
@@ -525,6 +553,21 @@ function renderItemList() {
       slider.addEventListener('blur', () => void endSliderSession(item.id));
       actions.append(slider, output);
     }
+    if (['expression', 'table'].includes(item.kind)) {
+      const tableColumns = item.kind === 'table'
+        ? (item.content?.columns || item.content?.desmos?.columns || [])
+        : [];
+      const legacyTableHidden = tableColumns.length > 0 && tableColumns.every((column) => column.hidden === true);
+      const hidden = Boolean(item.content?.hidden ?? item.content?.desmos?.hidden ?? legacyTableHidden);
+      const visibilityButton = makeButton(hidden ? 'Show' : 'Hide', 'button button-visibility', () => {
+        void toggleItemVisibility(item, visibilityButton);
+      });
+      visibilityButton.dataset.visibilityItemId = item.id;
+      visibilityButton.title = hidden ? 'Show this item on the graph' : 'Hide this item from the graph';
+      visibilityButton.setAttribute('aria-pressed', String(!hidden));
+      visibilityButton.disabled = Boolean(lock && lock.clientId !== clientId);
+      actions.appendChild(visibilityButton);
+    }
     if (lock && lock.clientId !== clientId) {
       const lockNote = document.createElement('span');
       lockNote.className = 'item-lock-note';
@@ -532,16 +575,6 @@ function renderItemList() {
       actions.appendChild(lockNote);
     } else {
       actions.appendChild(makeButton(item.kind === 'slider' ? 'Settings' : 'Edit', 'button button-quiet', () => void openEditor(item.id)));
-    }
-    if (item.kind === 'expression') {
-      const hidden = Boolean(item.content?.hidden ?? item.content?.desmos?.hidden ?? false);
-      const visibilityButton = makeButton(hidden ? 'Show' : 'Hide', 'button button-visibility', () => {
-        void toggleExpressionVisibility(item, visibilityButton);
-      });
-      visibilityButton.title = hidden ? 'Show this expression on the graph' : 'Hide this expression from the graph';
-      visibilityButton.setAttribute('aria-pressed', String(!hidden));
-      visibilityButton.disabled = Boolean(lock && lock.clientId !== clientId);
-      actions.appendChild(visibilityButton);
     }
     if (item.kind === 'folder') {
       actions.appendChild(makeButton('Open', 'button button-quiet', () => {
