@@ -154,6 +154,55 @@ function directChildren(parentId) {
     .sort((a, b) => Number(a.sortOrder || 0) - Number(b.sortOrder || 0));
 }
 
+function normalizeLatexString(value) {
+  return value === null || value === undefined ? '' : String(value);
+}
+
+function normalizeDesmosBoundStrings(bounds, keys) {
+  if (!bounds || typeof bounds !== 'object') return bounds;
+  const normalized = { ...bounds };
+  for (const key of keys) {
+    if (normalized[key] !== null && normalized[key] !== undefined) {
+      normalized[key] = String(normalized[key]);
+    }
+  }
+  return normalized;
+}
+
+function normalizeDesmosExpressionState(expression) {
+  const normalized = { ...expression };
+
+  // These fields are parsed as LaTeX strings by Desmos. Legacy expression
+  // metadata can contain numeric values (e.g. labelSize: 3), which makes
+  // Calc.setState throw "parse can only be called with strings".
+  for (const key of ['latex', 'text', 'label', 'labelSize']) {
+    if (key in normalized && normalized[key] !== null && normalized[key] !== undefined) {
+      normalized[key] = String(normalized[key]);
+    }
+  }
+
+  normalized.sliderBounds = normalizeDesmosBoundStrings(normalized.sliderBounds, ['min', 'max', 'step']);
+  normalized.parametricDomain = normalizeDesmosBoundStrings(normalized.parametricDomain, ['min', 'max']);
+  normalized.polarDomain = normalizeDesmosBoundStrings(normalized.polarDomain, ['min', 'max']);
+
+  if (normalized.type === 'table' && Array.isArray(normalized.columns)) {
+    normalized.columns = normalized.columns.map((column) => {
+      const safeColumn = { ...column };
+      if ('latex' in safeColumn && safeColumn.latex !== null && safeColumn.latex !== undefined) {
+        safeColumn.latex = String(safeColumn.latex);
+      }
+      if (Array.isArray(safeColumn.values)) {
+        safeColumn.values = safeColumn.values.map((value) =>
+          value === null || value === undefined ? '' : String(value)
+        );
+      }
+      return safeColumn;
+    });
+  }
+
+  return normalized;
+}
+
 function toDesmosExpressions(items, overrideItem = null) {
   const list = items.slice();
   if (overrideItem) {
@@ -268,7 +317,8 @@ function toDesmosExpressions(items, overrideItem = null) {
         dragMode: window.Desmos?.DragModes?.NONE || 'NONE',
         ...parent
       };
-    });
+    })
+    .map(normalizeDesmosExpressionState);
 }
 
 function stateForItems(items, overrideItem = null) {
@@ -1487,7 +1537,34 @@ async function exportToDesmos() {
     const result = await supabase.rpc('get_collab_room', { p_room_id: currentRoomId });
     if (result.error) throw result.error;
     const exportState = structuredClone(result.data.graph_state || {});
-    exportState.expressions = { list: toDesmosExpressions(managerItems) };
+    exportState.expressions = {
+      list: toDesmosExpressions(managerItems).map(normalizeDesmosExpressionState)
+    };
+
+    // Final safety pass over every expression, including data migrated from
+    // old Desmos states, before asking the standalone calculator to parse it.
+    const unsafeFields = [];
+    for (const expression of exportState.expressions.list) {
+      for (const key of ['latex', 'text', 'label', 'labelSize']) {
+        if (key in expression && expression[key] !== null && typeof expression[key] !== 'string') {
+          unsafeFields.push((expression.id || 'unknown') + '.' + key);
+        }
+      }
+      for (const [boundName, boundKeys] of [
+        ['sliderBounds', ['min', 'max', 'step']],
+        ['parametricDomain', ['min', 'max']],
+        ['polarDomain', ['min', 'max']]
+      ]) {
+        const bounds = expression[boundName];
+        if (bounds && boundKeys.some((key) => bounds[key] !== undefined && typeof bounds[key] !== 'string')) {
+          unsafeFields.push((expression.id || 'unknown') + '.' + boundName);
+        }
+      }
+    }
+    if (unsafeFields.length) {
+      throw new Error('Export contains invalid numeric LaTeX fields: ' + unsafeFields.join(', '));
+    }
+
     await navigator.clipboard.writeText('Calc.setState(' + JSON.stringify(exportState) + ');');
     window.open('https://www.desmos.com/calculator', '_blank', 'noopener');
     showToast('Graph state copied. Open Desmos Console and paste the code.');
