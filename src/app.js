@@ -259,6 +259,7 @@ function applyManagerItemsToCalculator(targetCalculator, overrideItem, bounds) {
   // Restore room-level graph settings and the complete manager state first.
   targetCalculator.setState(state, { allowUndo: false });
 
+  // Keep this same rendering path for saved graphs and unsaved editor previews.
   // Then explicitly apply all Desmos API-managed items. setExpressions() is
   // the public API for creating/updating expressions, tables, and notes.
   // Folder rows are already included in setState because they are structural.
