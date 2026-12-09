@@ -252,14 +252,29 @@ function stateForItems(items, overrideItem = null) {
   return state;
 }
 
+function applyManagerItemsToCalculator(targetCalculator, overrideItem, bounds) {
+  const state = stateForItems(managerItems, overrideItem);
+  const expressions = state.expressions?.list || [];
+
+  // Restore room-level graph settings and the complete manager state first.
+  targetCalculator.setState(state, { allowUndo: false });
+
+  // Then explicitly apply all Desmos API-managed items. setExpressions() is
+  // the public API for creating/updating expressions, tables, and notes.
+  // Folder rows are already included in setState because they are structural.
+  const apiExpressions = expressions.filter((expression) => expression.type !== 'folder');
+  if (apiExpressions.length) targetCalculator.setExpressions(apiExpressions);
+
+  if (isValidBounds(bounds)) targetCalculator.setMathBounds(bounds);
+  targetCalculator.resize();
+}
+
 function renderGraph() {
   if (!calculator || !graphState) return;
   const bounds = roomViewport || getSavedViewport(currentRoomId) || defaultViewportBounds;
   isApplyingGraphState = true;
   try {
-    calculator.setState(stateForItems(managerItems), { allowUndo: false });
-    if (isValidBounds(bounds)) calculator.setMathBounds(bounds);
-    calculator.resize();
+    applyManagerItemsToCalculator(calculator, null, bounds);
   } finally {
     window.setTimeout(() => { isApplyingGraphState = false; }, 160);
   }
@@ -269,11 +284,10 @@ function renderPreview(overrideItem) {
   if (!previewCalculator || !graphState) return;
   const bounds = roomViewport || getViewport() || defaultViewportBounds;
   try {
-    previewCalculator.setState(stateForItems(managerItems, overrideItem), { allowUndo: false });
-    if (isValidBounds(bounds)) previewCalculator.setMathBounds(bounds);
-    previewCalculator.resize();
+    applyManagerItemsToCalculator(previewCalculator, overrideItem, bounds);
   } catch (error) {
-    console.warn('Preview could not be updated:', error);
+    console.error('Preview could not be updated:', error);
+    elements.editorPreview.dataset.previewError = error.message;
   }
 }
 
