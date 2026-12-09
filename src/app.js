@@ -173,9 +173,20 @@ function normalizeDesmosExpressionState(expression) {
   const normalized = { ...expression };
 
   // These fields are parsed as LaTeX strings by Desmos. Legacy expression
-  // metadata can contain numeric values (e.g. labelSize: 3), which makes
-  // Calc.setState throw "parse can only be called with strings".
+  // metadata can contain numeric values, which makes Calc.setState reject
+  // the entire imported graph instead of loading later expressions/sliders.
   for (const key of ['latex', 'text', 'label', 'labelSize']) {
+    if (key in normalized && normalized[key] !== null && normalized[key] !== undefined) {
+      normalized[key] = String(normalized[key]);
+    }
+  }
+
+  // The expression API accepts numeric styling values, but a serialized
+  // Graph State is opaque and can route these through Desmos' LaTeX parser.
+  // Serialize style dimensions/opacities as strings so values like 3 never
+  // reach Calc.setState as a number.
+  const parsedStyleFields = ['lineWidth', 'lineOpacity', 'pointSize', 'pointOpacity', 'fillOpacity'];
+  for (const key of parsedStyleFields) {
     if (key in normalized && normalized[key] !== null && normalized[key] !== undefined) {
       normalized[key] = String(normalized[key]);
     }
@@ -195,6 +206,11 @@ function normalizeDesmosExpressionState(expression) {
         safeColumn.values = safeColumn.values.map((value) =>
           value === null || value === undefined ? '' : String(value)
         );
+      }
+      for (const key of parsedStyleFields) {
+        if (key in safeColumn && safeColumn[key] !== null && safeColumn[key] !== undefined) {
+          safeColumn[key] = String(safeColumn[key]);
+        }
       }
       return safeColumn;
     });
