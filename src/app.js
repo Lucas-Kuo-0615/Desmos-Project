@@ -54,16 +54,12 @@ let sendQueue = Promise.resolve();
 let lastExpressions = new Map();
 let lastExpressionRevisions = new Map();
 let lastViewFingerprint = '';
-let lastExpressionStructureFingerprint = '';
-let structureSyncTimer = null;
 let pendingViewport = null;
 let toastTimer = null;
 let activeCollaborator = null;
 let currentRoomName = '';
 let roomEditorMap = {};
 const RECENT_ROOM_KEY = 'collab-desmos-recent-room';
-const LOCAL_VIEWPORT_KEY_PREFIX = 'collab-desmos-viewport:';
-let defaultViewportBounds = null;
 
 const safeRandomId = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : `client-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 const clientId = getSessionValue('collab-desmos-client-id', safeRandomId());
@@ -181,123 +177,23 @@ function toDesmosApiState(state) {
   return copy;
 }
 
-function getExpressionStructureFingerprint(state) {
-  const expressions = Array.isArray(state?.expressions)
-    ? state.expressions
-    : state?.expressions?.list || [];
-
-  // Preserve array order and folder hierarchy.
-  // Deliberately exclude equation contents such as latex.
-  const structure = expressions.map(item => ({
-    id: item.id ?? null,
-    type: item.type ?? 'expression',
-    folderId: item.folderId ?? null,
-    title: item.title ?? null,
-    collapsed: item.collapsed ?? null,
-    hidden: item.hidden ?? null,
-    secret: item.secret ?? null,
-    memberIds: item.memberIds ?? null
-  }));
-
-  return stableStringify(structure);
-}
-
-function isValidViewportBounds(bounds) {
-  if (!bounds) return false;
-
-  const values = [
-    bounds.left,
-    bounds.right,
-    bounds.bottom,
-    bounds.top
-  ];
-
-  return values.every(Number.isFinite) &&
-    bounds.right > bounds.left &&
-    bounds.top > bounds.bottom;
-}
-
-function getCurrentViewportBounds() {
-  const bounds = calculator?.graphpaperBounds?.mathCoordinates;
-
-  if (!bounds) return null;
-
-  const result = {
-    left: bounds.left,
-    right: bounds.right,
-    bottom: bounds.bottom,
-    top: bounds.top
-  };
-
-  return isValidViewportBounds(result) ? result : null;
-}
-
-function getSavedLocalViewport(roomId) {
-  try {
-    const saved = localStorage.getItem(
-      `${LOCAL_VIEWPORT_KEY_PREFIX}${roomId}`
-    );
-
-    if (!saved) return null;
-
-    const bounds = JSON.parse(saved);
-
-    return isValidViewportBounds(bounds) ? bounds : null;
-  } catch {
-    return null;
-  }
-}
-
-function saveLocalViewport(roomId, bounds) {
-  if (!roomId || !isValidViewportBounds(bounds)) return;
-
-  try {
-    localStorage.setItem(
-      `${LOCAL_VIEWPORT_KEY_PREFIX}${roomId}`,
-      JSON.stringify(bounds)
-    );
-  } catch (error) {
-    console.warn('Could not save local viewport:', error);
-  }
-}
-
 function refreshBaselines() {
   if (!calculator) return;
-
-  const state = calculator.getState();
-
   lastExpressions = mapExpressions(calculator.getExpressions());
-
-  lastExpressionRevisions = new Map(
-    [...lastExpressions.keys()].map(id => [id, currentRevision])
-  );
-
-  lastViewFingerprint = stableStringify(stripExpressions(state));
-
-  lastExpressionStructureFingerprint =
-    getExpressionStructureFingerprint(state);
+  lastExpressionRevisions = new Map([...lastExpressions.keys()].map((id) => [id, currentRevision]));
+  lastViewFingerprint = stableStringify(stripExpressions(calculator.getState()));
 }
 
-function applyFullState(
-  state,
-  viewportToRestore = getCurrentViewportBounds()
-) {
+function applyFullState(state) {
   if (!calculator || !state) return;
-
   isApplyingRemote = true;
-
   try {
+    // calculator.setState(state, { allowUndo: true });
     const desmosState = toDesmosApiState(state);
-
     calculator.setState(desmosState, { allowUndo: true });
-
-    // Restore this browser's own viewport instead of the shared one.
-    if (isValidViewportBounds(viewportToRestore)) {
-      calculator.setMathBounds(viewportToRestore);
-    }
-
     refreshBaselines();
   } finally {
+    // Desmos emits programmatic change events asynchronously in some cases.
     window.setTimeout(() => {
       isApplyingRemote = false;
       refreshBaselines();
@@ -307,7 +203,6 @@ function applyFullState(
 
 function applyCanonicalSnapshotPreservingLocal(state) {
   if (!calculator || !state) return;
-  const localViewport = getCurrentViewportBounds();
 
   // Keep local edits that have not reached the database yet while reconciling
   // a missed-event/reconnect snapshot from the canonical server state.
@@ -331,16 +226,10 @@ function applyCanonicalSnapshotPreservingLocal(state) {
 
     calculator.setState(desmosState, { allowUndo: true });
 
-    // Keep the receiving user's own graph window.
-    if (isValidViewportBounds(localViewport)) {
-      calculator.setMathBounds(localViewport);
-    }
     const serverExpressions = mapExpressions(desmosState.expressions.list);
     lastExpressions = serverExpressions;
     lastExpressionRevisions = new Map([...serverExpressions.keys()].map((id) => [id, currentRevision]));
-    lastViewFingerprint = stableStringify(
-      stripExpressions(calculator.getState())
-    );
+    lastViewFingerprint = stableStringify(stripExpressions(desmosState));
 
     // Re-apply the unsent local expression changes on top of the snapshot.
     for (const operation of dirtyOperations) {
@@ -406,97 +295,6 @@ async function loadDesmos() {
   });
 }
 
-const DESMOS_IMAGE_BUCKET = 'desmos-images';
-const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
-
-const IMAGE_EXTENSIONS = {
-  'image/png': 'png',
-  'image/jpeg': 'jpg',
-  'image/webp': 'webp',
-  'image/gif': 'gif'
-};
-
-async function uploadDesmosImage(file, callback) {
-  try {
-    if (!supabase) {
-      throw new Error('Supabase is not connected.');
-    }
-
-    if (!currentRoomId) {
-      throw new Error('Please join a room before uploading images.');
-    }
-
-    const extension = IMAGE_EXTENSIONS[file.type];
-
-    if (!extension) {
-      throw new Error('Only PNG, JPG, WebP and GIF images are supported.');
-    }
-
-    if (file.size > MAX_IMAGE_SIZE) {
-      throw new Error('Image size must not exceed 5 MB.');
-    }
-
-    // Keep images grouped by room, with a unique filename.
-    const filePath = `${currentRoomId}/${safeRandomId()}.${extension}`;
-
-    const { data, error } = await supabase.storage
-      .from(DESMOS_IMAGE_BUCKET)
-      .upload(filePath, file, {
-        cacheControl: '3600',
-        contentType: file.type,
-        upsert: false
-      });
-
-    if (error) throw error;
-
-    const { data: publicData } = supabase.storage
-      .from(DESMOS_IMAGE_BUCKET)
-      .getPublicUrl(data.path);
-
-    if (!publicData?.publicUrl) {
-      throw new Error('Could not generate the image URL.');
-    }
-
-    // Tell Desmos to use the remote image URL.
-    callback(null, publicData.publicUrl);
-
-    showToast('Image uploaded. Syncing to room...');
-    void syncUploadedImageToRoom(publicData.publicUrl);
-  } catch (error) {
-    console.error('Desmos image upload failed:', error);
-    showToast(`Image upload failed: ${error.message}`);
-    callback(error);
-  }
-}
-
-async function syncUploadedImageToRoom(imageUrl) {
-  // Desmos updates its graph state after the upload callback returns.
-  // Wait until the uploaded URL actually appears in that state.
-  for (let attempt = 0; attempt < 50; attempt += 1) {
-    await new Promise(resolve => window.setTimeout(resolve, 100));
-
-    if (!calculator || !currentRoomId || !channel) return;
-
-    const state = calculator.getState();
-
-    if (JSON.stringify(state).includes(imageUrl)) {
-      const success = await persistAndBroadcastGraphState(state);
-
-      if (success) {
-        showToast('Image synced to all collaborators.');
-      } else {
-        showToast('Image uploaded, but synchronization failed.');
-      }
-
-      return;
-    }
-  }
-
-  showToast(
-    'Image uploaded, but Desmos state was not detected. Please try again.'
-  );
-}
-
 async function initialise() {
   if (!configReady) {
     setConnection('offline', 'Configuration needed');
@@ -523,7 +321,6 @@ async function initialise() {
       notes: true,
       sliders: true,
       images: true,
-      imageUploadCallback: uploadDesmosImage,
       autosize: true
     });
 
@@ -549,73 +346,38 @@ async function initialise() {
 
 function onCalculatorChange(eventName, event) {
   if (!calculator) return;
-
+  // Programmatic Desmos changes include remote operations. Do not rebuild the
+  // entire baseline here: that could accidentally mark a user's still-pending
+  // local keystrokes as already synchronized. Remote handlers update the
+  // specific expression baseline that they apply.
   if (isApplyingRemote || !event?.isUserInitiated) return;
-
   if (!currentRoomId) {
     refreshBaselines();
     return;
   }
 
-  const currentState = calculator.getState();
-
-  // Detect reordering, folder movement, and folder changes.
-  const currentStructureFingerprint =
-    getExpressionStructureFingerprint(currentState);
-
-  const structureChanged =
-    currentStructureFingerprint !== lastExpressionStructureFingerprint;
-
-  if (structureChanged) {
-    // Structural changes must use full-state synchronization.
-    // Do not send separate expression operations for the same change.
-    window.clearTimeout(localChangeTimer);
-    window.clearTimeout(viewSaveTimer);
-    window.clearTimeout(structureSyncTimer);
-
-    setSaveLabel('Saving folder / expression layout…');
-
-    structureSyncTimer = window.setTimeout(async () => {
-      const latestState = calculator.getState();
-
-      await persistAndBroadcastGraphState(latestState);
-    }, 250);
-
-    return;
-  }
-
-  // Normal equation edits continue using incremental synchronization.
   window.clearTimeout(localChangeTimer);
-  localChangeTimer = window.setTimeout(
-    () => void flushLocalChanges(),
-    90
-  );
+  localChangeTimer = window.setTimeout(() => flushLocalChanges(), 90);
 
-  const currentViewFingerprint =
-    stableStringify(stripExpressions(currentState));
-
+  const currentViewFingerprint = stableStringify(stripExpressions(calculator.getState()));
   if (currentViewFingerprint !== lastViewFingerprint) {
     window.clearTimeout(viewSaveTimer);
-    viewSaveTimer = window.setTimeout(
-      () => persistViewState(),
-      180
-    );
+    viewSaveTimer = window.setTimeout(() => persistViewState(), 180);
   }
 }
 
 function onViewportChange() {
   if (!currentRoomId || isApplyingRemote || !calculator) return;
-
-  const bounds = getCurrentViewportBounds();
-
+  const bounds = calculator.graphpaperBounds?.mathCoordinates;
   if (!bounds) return;
-
-  // Save only in this browser. Never broadcast viewport changes.
-  saveLocalViewport(currentRoomId, bounds);
-
-  lastViewFingerprint = stableStringify(
-    stripExpressions(calculator.getState())
-  );
+  pendingViewport = {
+    left: bounds.left,
+    right: bounds.right,
+    bottom: bounds.bottom,
+    top: bounds.top
+  };
+  window.clearTimeout(viewSaveTimer);
+  viewSaveTimer = window.setTimeout(() => persistViewState(), 180);
 }
 
 async function flushLocalChanges() {
@@ -720,52 +482,6 @@ async function persistViewState() {
   });
 }
 
-
-async function persistAndBroadcastGraphState(state) {
-  if (!calculator || !currentRoomId || !channel) return false;
-
-  const snapshot = structuredClone(state || calculator.getState());
-
-  return await enqueue(async () => {
-    // Save the complete Desmos state to Supabase.
-    const { data, error } = await supabase.rpc(
-      'save_collab_room_graph_state',
-      {
-        p_room_id: currentRoomId,
-        p_state: snapshot
-      }
-    );
-
-    if (error) throw error;
-
-    const revision = Number(data.revision);
-    currentRevision = Math.max(currentRevision, revision);
-
-    // Update local synchronization baselines.
-    lastExpressions = mapExpressions(calculator.getExpressions());
-    lastExpressionRevisions = new Map(
-      [...lastExpressions.keys()].map(id => [id, revision])
-    );
-    lastViewFingerprint = stableStringify(stripExpressions(snapshot));
-    lastExpressionStructureFingerprint =
-      getExpressionStructureFingerprint(snapshot);
-
-    // Broadcast the complete graph to other collaborators.
-    await channel.send({
-      type: 'broadcast',
-      event: 'graph_state',
-      payload: {
-        clientId,
-        revision,
-        state: snapshot
-      }
-    });
-
-    setSaveLabel('All changes saved');
-  });
-}
-
-
 async function handleExpressionBroadcast(payload) {
   if (!payload || payload.clientId === clientId) return;
   const revision = Number(payload.revision);
@@ -803,63 +519,29 @@ async function handleExpressionBroadcast(payload) {
   }
 }
 
-
-async function handleGraphStateBroadcast(payload) {
-  if (!payload || payload.clientId === clientId || !calculator) {
-    return;
-  }
-
+async function handleViewportBroadcast(payload) {
+  if (!payload || payload.clientId === clientId) return;
   const revision = Number(payload.revision);
-
-  if (!Number.isFinite(revision) || revision <= currentRevision) {
-    return;
-  }
-
-  // If an event was missed, retrieve the latest state from Supabase.
+  if (!Number.isFinite(revision) || revision <= currentRevision) return;
   if (revision !== currentRevision + 1) {
     await recoverRoomState();
     return;
   }
 
-  if (!payload.state) return;
-
+  const b = payload.bounds;
+  if (!b || !(b.right > b.left) || !(b.top > b.bottom)) return;
+  isApplyingRemote = true;
   try {
+    calculator.setMathBounds(b);
     currentRevision = revision;
-
-    // Load the complete graph, including uploaded images.
-    applyCanonicalSnapshotPreservingLocal(payload.state);
-
-    setSaveLabel('Live — graph state received');
-  } catch (error) {
-    console.error('Could not apply graph state:', error);
-    await recoverRoomState();
+    lastViewFingerprint = stableStringify(stripExpressions(calculator.getState()));
+    setSaveLabel('Live — view synced');
+  } finally {
+    window.setTimeout(() => {
+      isApplyingRemote = false;
+    }, 100);
   }
 }
-
-
-// async function handleViewportBroadcast(payload) {
-//   if (!payload || payload.clientId === clientId) return;
-//   const revision = Number(payload.revision);
-//   if (!Number.isFinite(revision) || revision <= currentRevision) return;
-//   if (revision !== currentRevision + 1) {
-//     await recoverRoomState();
-//     return;
-//   }
-
-//   const b = payload.bounds;
-//   if (!b || !(b.right > b.left) || !(b.top > b.bottom)) return;
-//   isApplyingRemote = true;
-//   try {
-//     calculator.setMathBounds(b);
-//     currentRevision = revision;
-//     lastViewFingerprint = stableStringify(stripExpressions(calculator.getState()));
-//     setSaveLabel('Live — view synced');
-//   } finally {
-//     window.setTimeout(() => {
-//       isApplyingRemote = false;
-//     }, 100);
-//   }
-// }
 
 function updatePresence() {
   if (!channel) return;
@@ -901,30 +583,13 @@ async function joinRoom(roomId) {
     elements.roomMenuButton.disabled = true;
 
     const cleanId = String(roomId).trim();
-    const savedViewport = getSavedLocalViewport(cleanId);
-
-    const fallbackViewport =
-      defaultViewportBounds || getCurrentViewportBounds();
-
-    if (!defaultViewportBounds && fallbackViewport) {
-      defaultViewportBounds = fallbackViewport;
-    }
-
-    const localViewport = savedViewport || fallbackViewport;
     const firstState = await supabase.rpc('get_collab_room', { p_room_id: cleanId });
     if (firstState.error) throw firstState.error;
     if (!firstState.data) throw new Error('Room not found. The invitation link may be invalid.');
 
     currentRoomId = cleanId;
     currentRevision = Number(firstState.data.revision);
-    applyFullState(
-      firstState.data.graph_state,
-      localViewport
-    );
-
-    if (localViewport) {
-      saveLocalViewport(cleanId, localViewport);
-    }
+    applyFullState(firstState.data.graph_state);
     elements.workspace.classList.add('ready');
     resizeCalculator();
     elements.roomLabel.textContent = `Room ${cleanId.slice(0, 8)}`;
@@ -948,10 +613,8 @@ async function joinRoom(roomId) {
     });
 
     channel
-      .on('broadcast', { event: 'expression_op' },
-        ({ payload }) => void handleExpressionBroadcast(payload))
-      .on('broadcast', { event: 'graph_state' },
-        ({ payload }) => void handleGraphStateBroadcast(payload))
+      .on('broadcast', { event: 'expression_op' }, ({ payload }) => void handleExpressionBroadcast(payload))
+      .on('broadcast', { event: 'viewport' }, ({ payload }) => void handleViewportBroadcast(payload))
       .on('presence', { event: 'sync' }, updatePresence)
       .on('presence', { event: 'join' }, updatePresence)
       .on('presence', { event: 'leave' }, updatePresence);
@@ -1225,7 +888,7 @@ async function exportToDesmos() {
     const serialized = JSON.stringify(exportState);
     const code = `Calc.setState(${serialized});`;
     await navigator.clipboard.writeText(code);
-    window.open('https://www.desmos.com/calculator', '_blank', 'noopener');
+    window.open('https://www.desmos.com/calculator/pudx9wtney', '_blank', 'noopener');
     showToast('Graph state copied. Open Desmos Console and paste the code.');
   } catch (error) {
     console.error(error);
