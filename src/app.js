@@ -22,7 +22,11 @@ const elements = {
   editorSaveButton: $('editor-save-button'), editorCancelButton: $('editor-cancel-button'),
   editorDeleteButton: $('editor-delete-button'), addExpressionButton: $('add-expression-button'),
   addNoteButton: $('add-note-button'), addTableButton: $('add-table-button'),
-  addFolderButton: $('add-folder-button'), addSliderButton: $('add-slider-button')
+  addFolderButton: $('add-folder-button'), addSliderButton: $('add-slider-button'),
+  reorderItemsButton: $('reorder-items-button'), orderScreen: $('item-order-screen'),
+  orderFolderLabel: $('order-folder-label'), orderList: $('order-list'),
+  orderBackButton: $('order-back-button'), orderCancelButton: $('order-cancel-button'),
+  orderSaveButton: $('order-save-button')
 };
 
 const hasPlaceholder = (value) => !value || value.includes('YOUR_');
@@ -55,6 +59,9 @@ let roomViewport = null;
 let currentFolderId = null;
 let activeCollaborator = null;
 let currentEditor = null;
+let orderDraft = null;
+let activeOrderDrag = null;
+let lockCleanupSent = false;
 let editorHeartbeat = null;
 let editorLockLost = false;
 let toastTimer = null;
@@ -506,6 +513,162 @@ function renderItemList() {
   }
 }
 
+function renderOrderList() {
+  elements.orderList.replaceChildren();
+  const items = orderDraft?.items || [];
+  if (!items.length) {
+    const empty = document.createElement('div');
+    empty.className = 'manager-empty';
+    empty.textContent = 'There are no items at this level to arrange.';
+    elements.orderList.appendChild(empty);
+    elements.orderSaveButton.disabled = true;
+    return;
+  }
+
+  for (const item of items) {
+    const row = document.createElement('article');
+    row.className = 'order-item-row';
+    row.dataset.sortItemId = item.id;
+    const handle = document.createElement('button');
+    handle.type = 'button';
+    handle.className = 'order-drag-handle';
+    handle.textContent = '⠿';
+    handle.setAttribute('aria-label', 'Drag to reorder ' + (item.title || 'item'));
+    handle.title = 'Drag to change order';
+    handle.addEventListener('pointerdown', (event) => startOrderDrag(event, item.id));
+
+    const type = document.createElement('span');
+    type.className = 'item-kind item-kind-' + item.kind;
+    type.textContent = kindLabel(item.kind);
+    const details = document.createElement('div');
+    details.className = 'order-item-details';
+    const title = document.createElement('strong');
+    title.textContent = item.title || 'Untitled';
+    const summary = document.createElement('span');
+    if (item.kind === 'expression') summary.textContent = item.content?.latex || '';
+    else if (item.kind === 'slider') summary.textContent = (item.content?.variable || 'a') + ' = ' + (item.content?.value ?? 1);
+    else if (item.kind === 'note') summary.textContent = String(item.content?.text || '').slice(0, 90);
+    else if (item.kind === 'table') summary.textContent = (item.content?.columns || []).length + ' columns';
+    else summary.textContent = directChildren(item.id).length + ' items';
+    details.append(title, summary);
+    row.append(handle, type, details);
+    elements.orderList.appendChild(row);
+  }
+  elements.orderSaveButton.disabled = items.length < 2;
+  syncOrderDraftFromDom();
+}
+
+function syncOrderDraftFromDom() {
+  if (!orderDraft) return;
+  orderDraft.itemIds = Array.from(elements.orderList.querySelectorAll('[data-sort-item-id]'))
+    .map((row) => row.dataset.sortItemId);
+}
+
+function findOrderRow(itemId) {
+  return Array.from(elements.orderList.querySelectorAll('[data-sort-item-id]'))
+    .find((row) => row.dataset.sortItemId === itemId) || null;
+}
+
+function startOrderDrag(event, itemId) {
+  if (event.button !== 0 || !orderDraft) return;
+  const row = findOrderRow(itemId);
+  if (!row) return;
+  event.preventDefault();
+  activeOrderDrag = { itemId, pointerId: event.pointerId };
+  row.classList.add('is-dragging');
+  event.currentTarget.setPointerCapture?.(event.pointerId);
+  document.addEventListener('pointermove', moveOrderDrag, { passive: false });
+  document.addEventListener('pointerup', finishOrderDrag);
+  document.addEventListener('pointercancel', finishOrderDrag);
+}
+
+function moveOrderDrag(event) {
+  if (!activeOrderDrag || event.pointerId !== activeOrderDrag.pointerId) return;
+  event.preventDefault();
+  const dragged = findOrderRow(activeOrderDrag.itemId);
+  const target = document.elementFromPoint(event.clientX, event.clientY)?.closest?.('[data-sort-item-id]');
+  if (!dragged || !target || target === dragged || !elements.orderList.contains(target)) return;
+  const rect = target.getBoundingClientRect();
+  const insertAfter = event.clientY > rect.top + rect.height / 2;
+  if (insertAfter) {
+    if (target.nextElementSibling !== dragged) elements.orderList.insertBefore(dragged, target.nextElementSibling);
+  } else if (dragged.nextElementSibling !== target) {
+    elements.orderList.insertBefore(dragged, target);
+  }
+  syncOrderDraftFromDom();
+}
+
+function finishOrderDrag(event) {
+  if (!activeOrderDrag || (event.pointerId !== undefined && event.pointerId !== activeOrderDrag.pointerId)) return;
+  findOrderRow(activeOrderDrag.itemId)?.classList.remove('is-dragging');
+  document.removeEventListener('pointermove', moveOrderDrag);
+  document.removeEventListener('pointerup', finishOrderDrag);
+  document.removeEventListener('pointercancel', finishOrderDrag);
+  activeOrderDrag = null;
+  syncOrderDraftFromDom();
+}
+
+function openOrderScreen() {
+  if (!currentRoomId) return;
+  const items = directChildren(currentFolderId);
+  const folder = currentFolderId ? getItem(currentFolderId) : null;
+  orderDraft = {
+    parentId: currentFolderId,
+    items: items.map((item) => ({ ...item })),
+    itemIds: items.map((item) => item.id)
+  };
+  elements.orderFolderLabel.textContent = folder
+    ? 'Folder: ' + (folder.title || 'Untitled folder')
+    : 'Root level · All Items';
+  elements.workspaceMain.hidden = true;
+  elements.editorScreen.hidden = true;
+  elements.orderScreen.hidden = false;
+  renderOrderList();
+}
+
+function closeOrderScreen() {
+  if (!orderDraft) return;
+  finishOrderDrag({});
+  orderDraft = null;
+  elements.orderScreen.hidden = true;
+  elements.workspaceMain.hidden = false;
+  resizeCalculators();
+}
+
+async function saveItemOrder() {
+  if (!orderDraft || !currentRoomId) return;
+  syncOrderDraftFromDom();
+  if (orderDraft.itemIds.length < 2) {
+    closeOrderScreen();
+    return;
+  }
+  elements.orderSaveButton.disabled = true;
+  elements.orderSaveButton.textContent = 'Saving…';
+  try {
+    const result = await callRpc('collab_manager_reorder_items', {
+      p_room_id: currentRoomId,
+      p_parent_id: orderDraft.parentId,
+      p_item_ids: orderDraft.itemIds
+    });
+    managerRevision = Number(result?.revision || managerRevision);
+    const reorderedIds = orderDraft.itemIds.slice();
+    closeOrderScreen();
+    await loadManagerData({ silent: true });
+    await channel?.send({
+      type: 'broadcast',
+      event: 'manager_changed',
+      payload: { reordered: true, itemIds: reorderedIds, revision: managerRevision }
+    });
+    showToast('Display order saved and synced.');
+  } catch (error) {
+    console.error('Could not save item order:', error);
+    showToast(error.message || 'Could not save the display order.');
+  } finally {
+    elements.orderSaveButton.disabled = (orderDraft?.itemIds.length || 0) < 2;
+    elements.orderSaveButton.textContent = 'Save order';
+  }
+}
+
 async function acquireItemLock(itemId) {
   const personName = activeCollaborator?.name || elements.displayName.value || 'Teammate';
   const result = await callRpc('collab_manager_acquire_lock', {
@@ -521,6 +684,30 @@ async function acquireItemLock(itemId) {
   }
   await channel?.send({ type: 'broadcast', event: 'manager_lock_changed', payload: { itemId, clientId } });
   return true;
+}
+
+function releaseClientLocksOnPageExit() {
+  if (lockCleanupSent || !currentRoomId || !config.SUPABASE_URL || !config.SUPABASE_PUBLISHABLE_KEY) return;
+  lockCleanupSent = true;
+  const endpoint = config.SUPABASE_URL.replace(/\/+$/, '') + '/rest/v1/rpc/collab_manager_release_client_locks';
+  const payload = JSON.stringify({ p_room_id: currentRoomId, p_client_id: clientId });
+  try {
+    // keepalive lets the browser finish this small RPC while the tab is closing.
+    // Publishable keys belong in the apikey header, not Authorization.
+    void fetch(endpoint, {
+      method: 'POST',
+      mode: 'cors',
+      keepalive: true,
+      headers: {
+        apikey: config.SUPABASE_PUBLISHABLE_KEY,
+        'Content-Type': 'application/json',
+        Prefer: 'return=minimal'
+      },
+      body: payload
+    }).catch((error) => console.warn('Exit lock cleanup request failed:', error));
+  } catch (error) {
+    console.warn('Could not queue exit lock cleanup:', error);
+  }
 }
 
 async function releaseItemLock(itemId) {
@@ -545,7 +732,7 @@ function stopEditorHeartbeat() {
 function startEditorHeartbeat(itemId) {
   stopEditorHeartbeat();
   editorLockLost = false;
-  editorHeartbeat = window.setInterval(async () => {
+  const renewLock = async () => {
     if (!currentRoomId || !currentEditor || currentEditor.id !== itemId) return;
     try {
       const result = await callRpc('collab_manager_acquire_lock', {
@@ -563,7 +750,9 @@ function startEditorHeartbeat(itemId) {
     } catch (error) {
       console.warn('Editor lock heartbeat failed:', error);
     }
-  }, 25000);
+  };
+  void renewLock();
+  editorHeartbeat = window.setInterval(renewLock, 25000);
 }
 
 function fieldLabel(label, control, hint = '') {
@@ -929,6 +1118,7 @@ async function joinRoom(roomId) {
     elements.workspace.hidden = false;
     elements.workspaceMain.hidden = false;
     elements.editorScreen.hidden = true;
+    elements.orderScreen.hidden = true;
     elements.roomManager.hidden = true;
     elements.welcomePanel.hidden = true;
 
@@ -1039,6 +1229,9 @@ async function createNewRoom() {
   elements.roomMenuButton.disabled = true;
   elements.roomMenu.hidden = true;
   elements.workspace.hidden = true;
+  elements.editorScreen.hidden = true;
+  elements.orderScreen.hidden = true;
+  orderDraft = null;
   elements.welcomePanel.hidden = false;
   history.replaceState({}, '', location.pathname);
   calculator?.setBlank();
@@ -1285,6 +1478,16 @@ elements.addNoteButton.addEventListener('click', () => void openEditor(null, 'no
 elements.addTableButton.addEventListener('click', () => void openEditor(null, 'table'));
 elements.addFolderButton.addEventListener('click', () => void openEditor(null, 'folder'));
 elements.addSliderButton.addEventListener('click', () => void openEditor(null, 'slider'));
+elements.reorderItemsButton.addEventListener('click', openOrderScreen);
+elements.orderBackButton.addEventListener('click', closeOrderScreen);
+elements.orderCancelButton.addEventListener('click', closeOrderScreen);
+elements.orderSaveButton.addEventListener('click', saveItemOrder);
+window.addEventListener('pagehide', releaseClientLocksOnPageExit);
+window.addEventListener('beforeunload', releaseClientLocksOnPageExit);
+window.addEventListener('pageshow', () => {
+  lockCleanupSent = false;
+  if (currentEditor) startEditorHeartbeat(currentEditor.id);
+});
 elements.editorBackButton.addEventListener('click', () => void closeEditor());
 elements.editorCancelButton.addEventListener('click', () => void closeEditor());
 elements.editorSaveButton.addEventListener('click', saveEditor);

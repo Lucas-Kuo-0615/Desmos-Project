@@ -263,3 +263,33 @@ h1 span { color: #3976d7; }
   .editor-preview-panel { min-height: 420px; }
   .editor-preview-calculator { min-height: 320px; }
 }
+
+/* Dedicated drag-to-reorder screen */
+.item-order-screen { position: absolute; inset: 0; z-index: 9; display: flex; flex-direction: column; background: #f6f8fb; }
+.order-toolbar { min-height: 58px; flex: 0 0 58px; display: flex; align-items: center; gap: 14px; padding: 0 18px; background: #fff; border-bottom: 1px solid var(--line); }
+.order-toolbar .button { height: 32px; }
+.order-title-block { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.order-title-block strong { color: #29364b; font-size: 12px; }
+.order-folder-label { color: #8290a4; font-size: 9px; }
+.order-toolbar-spacer { flex: 1; }
+.order-content { width: min(820px, calc(100% - 48px)); margin: 0 auto; padding: 34px 0 60px; overflow: auto; }
+.order-content h2 { margin: 0 0 8px; color: #243147; font-size: 25px; letter-spacing: -.8px; }
+.order-content > p { margin: 0 0 22px; color: #8994a5; font-size: 11px; line-height: 1.7; }
+.order-list { display: flex; flex-direction: column; gap: 8px; }
+.order-item-row { display: grid; grid-template-columns: 38px minmax(105px, 150px) minmax(0, 1fr); align-items: center; gap: 12px; min-height: 65px; padding: 10px 14px; border: 1px solid #e7ebf1; border-radius: 10px; background: #fff; box-shadow: 0 2px 8px #26364b08; }
+.order-item-row.is-dragging { opacity: .58; border-color: #7fa5e4; background: #f1f6ff; }
+.order-drag-handle { width: 34px; height: 38px; border: 1px solid #e6ebf2; border-radius: 8px; background: #f8fafd; color: #7a8799; font-size: 22px; line-height: 1; cursor: grab; touch-action: none; user-select: none; }
+.order-drag-handle:active { cursor: grabbing; background: #eaf1fd; color: #326fd1; }
+.order-item-details { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.order-item-details strong { overflow: hidden; color: #354258; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.order-item-details span { overflow: hidden; color: #929baa; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.order-footnote { margin-top: 16px !important; color: #a0a8b5 !important; font-size: 9px !important; }
+@media (max-width: 650px) {
+  .order-toolbar { min-height: 54px; flex-wrap: wrap; gap: 7px; padding: 8px 10px; }
+  .order-title-block { order: 1; }
+  .order-toolbar-spacer { flex: 1; }
+  .order-toolbar > .button { font-size: 9px; padding: 0 8px; }
+  .order-content { width: calc(100% - 24px); padding: 25px 0 40px; }
+  .order-item-row { grid-template-columns: 34px minmax(78px, 104px) minmax(0, 1fr); gap: 8px; padding: 9px; }
+  .order-item-details strong { white-space: normal; }
+}

@@ -114,6 +114,7 @@
                     <h2 id="current-folder-label">All Items</h2>
                   </div>
                   <div class="add-item-actions">
+                    <button id="reorder-items-button" class="button button-quiet">↕ Reorder</button>
                     <button id="add-expression-button" class="button button-primary">＋ Expression</button>
                     <button id="add-slider-button" class="button button-quiet">＋ Slider</button>
                     <button id="add-table-button" class="button button-quiet">＋ Table</button>
@@ -166,6 +167,26 @@
                 <div id="editor-preview-calculator" class="editor-preview-calculator"></div>
                 <p class="preview-footnote">This preview includes all saved items and your current unsaved draft. Other collaborators will not see the draft.</p>
               </section>
+            </div>
+          </section>
+
+          <section id="item-order-screen" class="item-order-screen" hidden>
+            <header class="order-toolbar">
+              <button id="order-back-button" class="button button-quiet">← Back to Manager</button>
+              <div class="order-title-block">
+                <strong>Reorder items</strong>
+                <span id="order-folder-label" class="order-folder-label">Root level · All Items</span>
+              </div>
+              <div class="order-toolbar-spacer"></div>
+              <button id="order-cancel-button" class="button button-quiet">Cancel</button>
+              <button id="order-save-button" class="button button-primary">Save order</button>
+            </header>
+            <div class="order-content">
+              <div class="eyebrow small-eyebrow">DISPLAY ORDER</div>
+              <h2>Arrange items</h2>
+              <p>Drag the handle to change the order. This changes the order in the Manager and in the Desmos expression list. Items stay in their current Folder.</p>
+              <div id="order-list" class="order-list"></div>
+              <p class="order-footnote">Only items at this level are shown. Open a Folder first to arrange its contents.</p>
             </div>
           </section>
         </section>
