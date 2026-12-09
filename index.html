@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#f7f8fb" />
-    <meta name="description" content="Collaborative Desmos — real-time collaborative graphing." />
+    <meta name="description" content="Collaborative Desmos — collaborative graph and expression workspace." />
     <title>Collaborative Desmos</title>
   </head>
   <body>
@@ -14,33 +14,25 @@
           <span class="brand-mark">∿</span>
           <span>Collaborative <strong>Desmos</strong></span>
         </a>
-
         <div class="room-meta">
           <span class="room-dot"></span>
           <span id="room-label">No room yet</span>
         </div>
-
         <div class="topbar-spacer"></div>
-
         <div class="presence-wrap">
           <div id="presence-list" class="presence-list" aria-label="Online users"></div>
           <span id="presence-count" class="presence-count">0 online</span>
         </div>
-
-        <label class="name-field" title="Your display name">
+        <label class="name-field" title="Your team identity">
           <span class="sr-only">Your name</span>
-          <input id="display-name" maxlength="24" value="Guest" autocomplete="off" readonly aria-readonly="true" title="Your team name is assigned by your PIN" />
+          <input id="display-name" maxlength="24" value="Guest" autocomplete="off" readonly aria-readonly="true" />
         </label>
-
         <div id="connection-status" class="connection-status" data-state="offline">
           <span class="status-dot"></span>
           <span id="connection-label">Not connected</span>
         </div>
-
         <button id="manage-rooms-button" class="button button-quiet">Manage rooms</button>
-        <button id="share-button" class="button button-primary" disabled>
-          <span aria-hidden="true">↗</span> Share room
-        </button>
+        <button id="share-button" class="button button-primary" disabled><span aria-hidden="true">↗</span> Share room</button>
         <div class="room-menu-wrap">
           <button id="room-menu-button" class="button button-quiet icon-button" aria-label="Room menu" aria-expanded="false" disabled>⋯</button>
           <div id="room-menu" class="room-menu" hidden>
@@ -57,23 +49,19 @@
           <div class="welcome-copy">
             <div class="eyebrow">A shared workspace for mathematics</div>
             <h1>Graph together.<br /><span>Think together.</span></h1>
-            <p>Open a room, invite your classmates, and edit the same Desmos graph in real time.</p>
+            <p>Open a room, invite your teammates, and build a shared graph using the collaborative Expression Manager.</p>
             <div class="home-actions">
               <button id="home-primary-button" class="button button-primary button-large" disabled>↗ Join recent room</button>
               <button id="create-room-button" class="button button-quiet button-large" disabled>＋ Create a room</button>
             </div>
-            <p class="fine-print">Team PINs identify the editor. They are a convenience gate, not secure authentication.</p>
+            <p class="fine-print">Team PINs identify collaborators. They are a convenience gate, not secure authentication.</p>
           </div>
           <div class="welcome-art" aria-hidden="true">
             <div class="art-card art-card-back"></div>
             <div class="art-card art-card-front">
               <div class="art-toolbar"><i></i><i></i><i></i></div>
               <svg viewBox="0 0 420 260" role="presentation">
-                <defs>
-                  <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
-                    <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#e8ebf1" stroke-width="1" />
-                  </pattern>
-                </defs>
+                <defs><pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse"><path d="M 28 0 L 0 0 0 28" fill="none" stroke="#e8ebf1" stroke-width="1" /></pattern></defs>
                 <rect width="420" height="260" fill="url(#grid)" />
                 <path d="M210 8 V252 M12 130 H408" stroke="#aeb7c5" stroke-width="1.4" />
                 <path d="M45 38 C115 40 130 220 210 220 C290 220 305 40 375 38" fill="none" stroke="#3976d7" stroke-width="4" stroke-linecap="round" />
@@ -100,27 +88,96 @@
         </section>
 
         <section id="workspace" class="workspace" hidden>
-          <div class="workspace-toolbar">
-            <div class="workspace-title">
-              <span class="live-indicator"></span>
-              <strong>Shared graph</strong>
-              <span id="save-status" class="save-status">Waiting for changes</span>
-              <span id="editor-status" class="editor-status"></span>
-            </div>
-            <div class="workspace-hint">Edits sync automatically</div>
+          <div id="workspace-main" class="workspace-main">
+            <section class="graph-preview-section">
+              <div class="section-toolbar">
+                <div class="section-heading">
+                  <span class="live-indicator"></span>
+                  <strong>Graph Preview</strong>
+                  <span class="readonly-tag">READ ONLY</span>
+                  <span id="save-status" class="save-status">Loading room…</span>
+                </div>
+                <span class="workspace-hint">Desmos display · Pan and zoom are local to your browser</span>
+              </div>
+              <div id="calculator" class="calculator"></div>
+            </section>
+
+            <section class="manager-section">
+              <aside class="folder-sidebar">
+                <div class="sidebar-heading">FOLDERS</div>
+                <nav id="folder-tree" class="folder-tree" aria-label="Folder navigation"></nav>
+              </aside>
+              <div class="items-panel">
+                <div class="items-panel-heading">
+                  <div>
+                    <div class="eyebrow small-eyebrow">Expression Manager</div>
+                    <h2 id="current-folder-label">All Items</h2>
+                  </div>
+                  <div class="add-item-actions">
+                    <button id="add-expression-button" class="button button-primary">＋ Expression</button>
+                    <button id="add-slider-button" class="button button-quiet">＋ Slider</button>
+                    <button id="add-table-button" class="button button-quiet">＋ Table</button>
+                    <button id="add-note-button" class="button button-quiet">＋ Note</button>
+                    <button id="add-folder-button" class="button button-quiet">＋ Folder</button>
+                  </div>
+                </div>
+                <div class="items-column-labels">
+                  <span>TYPE / NAME</span>
+                  <span>CONTENT / ACTIONS</span>
+                </div>
+                <div id="item-list" class="item-list"></div>
+              </div>
+            </section>
           </div>
-          <div id="calculator" class="calculator"></div>
+
+          <section id="item-editor-screen" class="item-editor-screen" hidden>
+            <header class="editor-toolbar">
+              <button id="editor-back-button" class="button button-quiet">← Back to Manager</button>
+              <div class="editor-title-block">
+                <strong id="editor-title">New Expression</strong>
+                <span id="editor-type-label" class="item-kind">Expression</span>
+              </div>
+              <span id="editor-lock-label" class="editor-lock-label">Acquiring edit lock…</span>
+              <div class="editor-toolbar-spacer"></div>
+              <button id="editor-cancel-button" class="button button-quiet">Cancel</button>
+              <button id="editor-save-button" class="button button-primary">Save</button>
+            </header>
+            <div class="editor-layout">
+              <section class="editor-form-panel">
+                <div class="editor-panel-heading">
+                  <div class="eyebrow small-eyebrow">ITEM CONFIGURATION</div>
+                  <h2>Content &amp; Style</h2>
+                  <p>Changes here are drafts. They are not shared until you save.</p>
+                </div>
+                <div id="editor-fields" class="editor-fields"></div>
+                <div class="editor-bottom-actions">
+                  <button id="editor-delete-button" class="button button-danger-quiet" hidden>Delete item</button>
+                  <span class="draft-note">Unsaved changes stay in this editor.</span>
+                </div>
+              </section>
+              <section class="editor-preview-panel">
+                <div class="editor-preview-heading">
+                  <div>
+                    <div class="eyebrow small-eyebrow">LIVE PREVIEW</div>
+                    <h2>Existing Graph + Draft</h2>
+                  </div>
+                  <span class="preview-badge">LOCAL ONLY</span>
+                </div>
+                <div id="editor-preview-calculator" class="editor-preview-calculator"></div>
+                <p class="preview-footnote">This preview includes all saved items and your current unsaved draft. Other collaborators will not see the draft.</p>
+              </section>
+            </div>
+          </section>
         </section>
       </main>
 
       <footer class="footer-bar">
-        <span>Powered by Desmos Graphing Calculator</span>
+        <span>Powered by Desmos Graphing Calculator API</span>
         <span id="footer-message">Create a room to begin collaborating.</span>
         <a href="https://www.desmos.com/api/v1.13/docs/index.html" target="_blank" rel="noreferrer">API documentation ↗</a>
       </footer>
     </div>
-
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
-<script type="module" src="/src/app.js"></script>
+    <script type="module" src="/src/app.js"></script>
   </body>
 </html>

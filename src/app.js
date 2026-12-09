@@ -4,68 +4,65 @@ import { findCollaboratorByPin } from '../collaborators.js';
 import './style.css';
 
 const $ = (id) => document.getElementById(id);
-const roomFromUrl = new URLSearchParams(window.location.search).get('room');
-
+const roomFromUrl = new URLSearchParams(location.search).get('room');
 const elements = {
-  roomLabel: $('room-label'),
-  presenceList: $('presence-list'),
-  presenceCount: $('presence-count'),
-  displayName: $('display-name'),
-  connectionStatus: $('connection-status'),
-  connectionLabel: $('connection-label'),
-  shareButton: $('share-button'),
-  newRoomButton: $('new-room-button'),
-  manageRoomsButton: $('manage-rooms-button'),
-  managerBackButton: $('manager-back-button'),
-  roomManager: $('room-manager'),
-  roomList: $('room-list'),
-  homePrimaryButton: $('home-primary-button'),
-  roomMenuButton: $('room-menu-button'),
-  roomMenu: $('room-menu'),
-  exportDesmosButton: $('export-desmos-button'),
-  renameRoomMenuButton: $('rename-room-menu-button'),
-  deleteRoomButton: $('delete-room-button'),
-  createRoomButton: $('create-room-button'),
-  welcomePanel: $('welcome-panel'),
-  workspace: $('workspace'),
-  calculator: $('calculator'),
-  saveStatus: $('save-status'),
-  editorStatus: $('editor-status'),
-  footerMessage: $('footer-message'),
-  toast: $('toast')
+  roomLabel: $('room-label'), presenceList: $('presence-list'), presenceCount: $('presence-count'),
+  displayName: $('display-name'), connectionStatus: $('connection-status'), connectionLabel: $('connection-label'),
+  shareButton: $('share-button'), newRoomButton: $('new-room-button'), manageRoomsButton: $('manage-rooms-button'),
+  managerBackButton: $('manager-back-button'), roomManager: $('room-manager'), roomList: $('room-list'),
+  homePrimaryButton: $('home-primary-button'), roomMenuButton: $('room-menu-button'), roomMenu: $('room-menu'),
+  exportDesmosButton: $('export-desmos-button'), renameRoomMenuButton: $('rename-room-menu-button'),
+  deleteRoomButton: $('delete-room-button'), createRoomButton: $('create-room-button'),
+  welcomePanel: $('welcome-panel'), workspace: $('workspace'), workspaceMain: $('workspace-main'),
+  calculator: $('calculator'), saveStatus: $('save-status'), footerMessage: $('footer-message'), toast: $('toast'),
+  folderTree: $('folder-tree'), itemList: $('item-list'), currentFolderLabel: $('current-folder-label'),
+  editorScreen: $('item-editor-screen'), editorBackButton: $('editor-back-button'),
+  editorTitle: $('editor-title'), editorTypeLabel: $('editor-type-label'), editorLockLabel: $('editor-lock-label'),
+  editorFields: $('editor-fields'), editorPreview: $('editor-preview-calculator'),
+  editorSaveButton: $('editor-save-button'), editorCancelButton: $('editor-cancel-button'),
+  editorDeleteButton: $('editor-delete-button'), addExpressionButton: $('add-expression-button'),
+  addNoteButton: $('add-note-button'), addTableButton: $('add-table-button'),
+  addFolderButton: $('add-folder-button'), addSliderButton: $('add-slider-button')
 };
 
 const hasPlaceholder = (value) => !value || value.includes('YOUR_');
-const configReady =
-  !hasPlaceholder(config.DESMOS_API_KEY) &&
-  !hasPlaceholder(config.SUPABASE_URL) &&
-  !hasPlaceholder(config.SUPABASE_PUBLISHABLE_KEY);
+const configReady = !hasPlaceholder(config.DESMOS_API_KEY) &&
+  !hasPlaceholder(config.SUPABASE_URL) && !hasPlaceholder(config.SUPABASE_PUBLISHABLE_KEY);
+const RECENT_ROOM_KEY = 'collab-desmos-recent-room';
+const LOCAL_VIEWPORT_KEY_PREFIX = 'collab-desmos-local-viewport:';
+
+function safeRandomId() {
+  const raw = globalThis.crypto?.randomUUID?.() || ('id' + Date.now() + '_' + Math.random().toString(36).slice(2));
+  return 'item_' + raw.replace(/-/g, '');
+}
+
+const clientId = getSessionValue('collab-desmos-client-id', safeRandomId());
+const displayName = getSessionValue('collab-desmos-name', 'Guest ' + Math.floor(100 + Math.random() * 900));
+const userColor = colorFor(clientId);
 
 let supabase = null;
 let calculator = null;
+let previewCalculator = null;
 let channel = null;
 let currentRoomId = null;
-let currentRevision = 0;
-let isApplyingRemote = false;
-let isJoining = false;
-let localChangeTimer = null;
-let viewSaveTimer = null;
-let sendQueue = Promise.resolve();
-let lastExpressions = new Map();
-let lastExpressionRevisions = new Map();
-let lastViewFingerprint = '';
-let toastTimer = null;
-let activeCollaborator = null;
 let currentRoomName = '';
-let roomEditorMap = {};
-const RECENT_ROOM_KEY = 'collab-desmos-recent-room';
-const LOCAL_VIEWPORT_KEY_PREFIX = 'collab-desmos-local-viewport:';
+let currentRevision = 0;
+let managerRevision = 0;
+let managerItems = [];
+let managerLocks = [];
+let graphState = null;
+let roomViewport = null;
+let currentFolderId = null;
+let activeCollaborator = null;
+let currentEditor = null;
+let editorHeartbeat = null;
+let editorLockLost = false;
+let toastTimer = null;
+let isJoining = false;
+let isApplyingGraphState = false;
 let defaultViewportBounds = null;
+const sliderSessions = new Map();
 
-const safeRandomId = () => (globalThis.crypto?.randomUUID ? crypto.randomUUID() : `client-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-const clientId = getSessionValue('collab-desmos-client-id', safeRandomId());
-const displayName = getSessionValue('collab-desmos-name', `Guest ${Math.floor(100 + Math.random() * 900)}`);
-const userColor = colorFor(clientId);
 elements.displayName.value = displayName;
 
 function getSessionValue(key, fallback) {
@@ -74,7 +71,7 @@ function getSessionValue(key, fallback) {
     if (existing) return existing;
     sessionStorage.setItem(key, fallback);
   } catch {
-    // Storage can be unavailable in private browsing; use the in-memory fallback.
+    // Continue with an in-memory fallback.
   }
   return fallback;
 }
@@ -86,519 +83,822 @@ function colorFor(value) {
   return palette[hash % palette.length];
 }
 
-function setConnection(state, label) {
-  elements.connectionStatus.dataset.state = state;
-  elements.connectionLabel.textContent = label;
-}
-
 function showToast(message) {
   elements.toast.textContent = message;
   elements.toast.classList.add('visible');
   window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => elements.toast.classList.remove('visible'), 2800);
+  toastTimer = window.setTimeout(() => elements.toast.classList.remove('visible'), 3000);
+}
+
+function setConnection(state, label) {
+  elements.connectionStatus.dataset.state = state;
+  elements.connectionLabel.textContent = label;
 }
 
 function setSaveLabel(label) {
   elements.saveStatus.textContent = label;
 }
 
-function renderEditorStatus() {
-  const entries = Object.entries(roomEditorMap || {});
-  if (!entries.length) { elements.editorStatus.textContent = ''; return; }
-  const latest = entries.sort((a, b) => String(b[1]?.updated_at || '').localeCompare(String(a[1]?.updated_at || '')))[0];
-  elements.editorStatus.textContent = `Last edit: ${latest[1]?.name || 'Unknown'}`;
-  elements.editorStatus.title = `${entries.length} expression(s) have editor attribution`;
+function isValidBounds(bounds) {
+  return Boolean(bounds) &&
+    [bounds.left, bounds.right, bounds.bottom, bounds.top].every(Number.isFinite) &&
+    bounds.right > bounds.left && bounds.top > bounds.bottom;
 }
 
-// Desmos was initialized while the workspace was hidden on first page load.
-// Ask it to recalculate its layout after the workspace becomes visible.
-function resizeCalculator() {
-  if (!calculator) return;
-
-  // The calculator is created while its workspace is hidden. Once the room
-  // becomes visible, give the Desmos root a measurable height before asking
-  // the API to recalculate its layout.
-  const resize = () => {
-    const container = elements.calculator.querySelector('.dcg-container');
-    if (container) {
-      container.style.setProperty('height', '100%', 'important');
-      container.style.setProperty('min-height', '360px', 'important');
-      container.style.setProperty('max-height', 'none', 'important');
-    }
-    calculator.resize();
-  };
-
-  requestAnimationFrame(() => {
-    resize();
-    window.setTimeout(resize, 150);
-    window.setTimeout(resize, 500);
-  });
+function getViewport(calc = calculator) {
+  const b = calc?.graphpaperBounds?.mathCoordinates;
+  if (!b) return null;
+  const bounds = { left: b.left, right: b.right, bottom: b.bottom, top: b.top };
+  return isValidBounds(bounds) ? bounds : null;
 }
 
-function stableStringify(value) {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
-  const keys = Object.keys(value).sort();
-  return `{${keys.map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(',')}}`;
-}
-
-function mapExpressions(expressions) {
-  const result = new Map();
-  for (const expression of expressions || []) {
-    if (expression && typeof expression.id === 'string') {
-      result.set(expression.id, expression);
-    }
-  }
-  return result;
-}
-
-function stripExpressions(state) {
-  const copy = structuredClone(state || {});
-  delete copy.expressions;
-  return copy;
-}
-
-// Convert the database graph state into the format
-// expected by the Desmos Calculator API.
-function toDesmosApiState(state) {
-  const copy = structuredClone(state || {});
-  const expressions = copy.expressions;
-
-  if (Array.isArray(expressions)) {
-    copy.expressions = { list: expressions };
-  } else if (expressions && typeof expressions === 'object') {
-    copy.expressions = {
-      ...expressions,
-      list: Array.isArray(expressions.list) ? expressions.list : []
-    };
-  } else {
-    copy.expressions = { list: [] };
-  }
-
-  return copy;
-}
-
-function isValidViewportBounds(bounds) {
-  if (!bounds) return false;
-
-  return [
-    bounds.left,
-    bounds.right,
-    bounds.bottom,
-    bounds.top
-  ].every(Number.isFinite) &&
-    bounds.right > bounds.left &&
-    bounds.top > bounds.bottom;
-}
-
-function getCurrentViewportBounds() {
-  const bounds = calculator?.graphpaperBounds?.mathCoordinates;
-  if (!bounds) return null;
-
-  const result = {
-    left: bounds.left,
-    right: bounds.right,
-    bottom: bounds.bottom,
-    top: bounds.top
-  };
-
-  return isValidViewportBounds(result) ? result : null;
-}
-
-function getSavedLocalViewport(roomId) {
+function getSavedViewport(roomId) {
   try {
-    const saved = localStorage.getItem(
-      `${LOCAL_VIEWPORT_KEY_PREFIX}${roomId}`
-    );
-    if (!saved) return null;
-
-    const bounds = JSON.parse(saved);
-    return isValidViewportBounds(bounds) ? bounds : null;
+    const value = localStorage.getItem(LOCAL_VIEWPORT_KEY_PREFIX + roomId);
+    if (!value) return null;
+    const parsed = JSON.parse(value);
+    return isValidBounds(parsed) ? parsed : null;
   } catch {
     return null;
   }
 }
 
-function saveLocalViewport(roomId, bounds) {
-  if (!roomId || !isValidViewportBounds(bounds)) return;
-
+function saveViewport(roomId, bounds) {
+  if (!roomId || !isValidBounds(bounds)) return;
   try {
-    localStorage.setItem(
-      `${LOCAL_VIEWPORT_KEY_PREFIX}${roomId}`,
-      JSON.stringify(bounds)
-    );
+    localStorage.setItem(LOCAL_VIEWPORT_KEY_PREFIX + roomId, JSON.stringify(bounds));
   } catch (error) {
-    console.warn('Could not save local viewport:', error);
+    console.warn('Could not save this browser viewport:', error);
   }
 }
 
-function refreshBaselines() {
-  if (!calculator) return;
-  lastExpressions = mapExpressions(calculator.getExpressions());
-  lastExpressionRevisions = new Map([...lastExpressions.keys()].map((id) => [id, currentRevision]));
-  lastViewFingerprint = stableStringify(stripExpressions(calculator.getState()));
+function getLock(itemId) {
+  return managerLocks.find((lock) => lock.itemId === itemId &&
+    new Date(lock.expiresAt).getTime() > Date.now()) || null;
 }
 
-function applyFullState(state, viewportToRestore = getCurrentViewportBounds()) {
-  if (!calculator || !state) return;
-
-  isApplyingRemote = true;
-  try {
-    const desmosState = toDesmosApiState(state);
-    calculator.setState(desmosState, { allowUndo: true });
-
-    // Graphpaper bounds belong to this browser, not to the shared room.
-    if (isValidViewportBounds(viewportToRestore)) {
-      calculator.setMathBounds(viewportToRestore);
-    }
-
-    refreshBaselines();
-  } finally {
-    // Desmos emits programmatic change events asynchronously in some cases.
-    window.setTimeout(() => {
-      isApplyingRemote = false;
-      refreshBaselines();
-    }, 120);
-  }
+function getItem(itemId) {
+  return managerItems.find((item) => item.id === itemId) || null;
 }
 
-function applyCanonicalSnapshotPreservingLocal(state) {
-  if (!calculator || !state) return;
-
-  const localViewport = getCurrentViewportBounds();
-
-  // Keep local edits that have not reached the database yet while reconciling
-  // a missed-event/reconnect snapshot from the canonical server state.
-  const localNow = mapExpressions(calculator.getExpressions());
-  const dirtyOperations = [];
-  for (const [id, expression] of localNow.entries()) {
-    const baseline = lastExpressions.get(id);
-    if (!baseline || stableStringify(baseline) !== stableStringify(expression)) {
-      dirtyOperations.push({ type: 'upsert', id, expression });
-    }
-  }
-  for (const id of lastExpressions.keys()) {
-    if (!localNow.has(id)) dirtyOperations.push({ type: 'delete', id });
-  }
-
-  isApplyingRemote = true;
-  try {
-    // calculator.setState(state, { allowUndo: true });
-    // const serverExpressions = mapExpressions(state.expressions?.list || []);
-    const desmosState = toDesmosApiState(state);
-
-    calculator.setState(desmosState, { allowUndo: true });
-
-    // Applying a remote graph snapshot must not change this user's viewport.
-    if (isValidViewportBounds(localViewport)) {
-      calculator.setMathBounds(localViewport);
-      saveLocalViewport(currentRoomId, localViewport);
-    }
-
-    const serverExpressions = mapExpressions(desmosState.expressions.list);
-    lastExpressions = serverExpressions;
-    lastExpressionRevisions = new Map([...serverExpressions.keys()].map((id) => [id, currentRevision]));
-    lastViewFingerprint = stableStringify(stripExpressions(calculator.getState()));
-
-    // Re-apply the unsent local expression changes on top of the snapshot.
-    for (const operation of dirtyOperations) {
-      if (operation.type === 'delete') calculator.removeExpression({ id: operation.id });
-      else calculator.setExpression(operation.expression);
-    }
-  } finally {
-    window.setTimeout(() => {
-      isApplyingRemote = false;
-      if (dirtyOperations.length) {
-        window.setTimeout(() => void flushLocalChanges(), 40);
-      }
-    }, 120);
-  }
+function directChildren(parentId) {
+  return managerItems
+    .filter((item) => (item.parentId || null) === (parentId || null))
+    .sort((a, b) => Number(a.sortOrder || 0) - Number(b.sortOrder || 0));
 }
 
-function enqueue(task) {
-  sendQueue = sendQueue
-    .then(async () => {
-      await task();
-      return true;
-    })
-    .catch(async (error) => {
-      console.error('Collaboration queue error:', error);
-      setSaveLabel('Sync issue — reconnect or make another edit to retry');
-      await recoverRoomState();
-      return false;
+function toDesmosExpressions(items, overrideItem = null) {
+  const list = items.slice();
+  if (overrideItem) {
+    const index = list.findIndex((item) => item.id === overrideItem.id);
+    if (index >= 0) list[index] = overrideItem;
+    else list.push(overrideItem);
+  }
+
+  // Desmos stores a flat expression array. Emit each folder followed by its
+  // descendants so folder membership and visual order remain predictable.
+  const ordered = [];
+  const visited = new Set();
+  function appendChildren(parentId) {
+    list
+      .filter((item) => (item.parentId || null) === (parentId || null))
+      .sort((a, b) => Number(a.sortOrder || 0) - Number(b.sortOrder || 0))
+      .forEach((item) => {
+        if (visited.has(item.id)) return;
+        visited.add(item.id);
+        ordered.push(item);
+        if (item.kind === 'folder') appendChildren(item.id);
+      });
+  }
+  appendChildren(null);
+  list
+    .filter((item) => !visited.has(item.id))
+    .sort((a, b) => Number(a.sortOrder || 0) - Number(b.sortOrder || 0))
+    .forEach((item) => {
+      visited.add(item.id);
+      ordered.push(item);
+      if (item.kind === 'folder') appendChildren(item.id);
     });
-  return sendQueue;
+
+  return ordered
+    .filter((item) => item.kind !== 'legacy')
+    .map((item) => {
+      const parent = item.parentId ? { folderId: item.parentId } : {};
+      const content = item.content || {};
+      const raw = content.desmos || {};
+      if (item.kind === 'folder') {
+        return {
+          ...raw,
+          id: item.id,
+          type: 'folder',
+          title: item.title || 'Folder',
+          collapsed: Boolean(content.collapsed ?? raw.collapsed),
+          ...parent
+        };
+      }
+      if (item.kind === 'note') {
+        return { ...raw, id: item.id, type: 'text', text: content.text ?? raw.text ?? '', ...parent };
+      }
+      if (item.kind === 'table') {
+        const originalColumns = raw.columns || [];
+        return {
+          ...raw,
+          id: item.id,
+          type: 'table',
+          columns: (content.columns || originalColumns).map((column, index) => ({
+            ...(originalColumns[index] || {}),
+            ...column,
+            dragMode: window.Desmos?.DragModes?.NONE || 'NONE'
+          })),
+          ...parent
+        };
+      }
+      if (item.kind === 'slider') {
+        return {
+          ...raw,
+          id: item.id,
+          type: 'expression',
+          latex: (content.variable || 'a') + '=' + Number(content.value ?? 1),
+          sliderBounds: {
+            min: String(content.min ?? 0),
+            max: String(content.max ?? 10),
+            step: String(content.step ?? 1)
+          },
+          color: content.color || raw.color || '#326fd1',
+          dragMode: window.Desmos?.DragModes?.NONE || 'NONE',
+          ...parent
+        };
+      }
+      const styles = window.Desmos?.Styles || {};
+      const styleName = content.lineStyle || raw.lineStyle || 'SOLID';
+      return {
+        ...raw,
+        id: item.id,
+        type: 'expression',
+        latex: content.latex ?? raw.latex ?? '',
+        color: content.color || raw.color || '#326fd1',
+        lineWidth: Number(content.lineWidth ?? raw.lineWidth ?? 2.5),
+        lineOpacity: Number(content.lineOpacity ?? raw.lineOpacity ?? 0.9),
+        lineStyle: styles[styleName] || styleName,
+        dragMode: window.Desmos?.DragModes?.NONE || 'NONE',
+        ...parent
+      };
+    });
 }
 
-async function rpcRoomState() {
-  const { data, error } = await supabase.rpc('get_collab_room', { p_room_id: currentRoomId });
-  if (error) throw error;
-  if (!data) throw new Error('Room not found. Check the invitation link.');
-  return data;
+function stateForItems(items, overrideItem = null) {
+  const state = structuredClone(graphState || {});
+  state.expressions = { list: toDesmosExpressions(items, overrideItem) };
+  return state;
 }
 
-async function recoverRoomState() {
-  if (!currentRoomId || !supabase) return;
+function renderGraph() {
+  if (!calculator || !graphState) return;
+  const bounds = roomViewport || getSavedViewport(currentRoomId) || defaultViewportBounds;
+  isApplyingGraphState = true;
   try {
-    const latest = await rpcRoomState();
-    if (Number(latest.revision) > currentRevision) {
-      currentRevision = Number(latest.revision);
-      applyCanonicalSnapshotPreservingLocal(latest.graph_state);
-      setSaveLabel('All changes saved');
-    }
-  } catch (error) {
-    console.error('Could not recover room state:', error);
-    setConnection('offline', 'Reconnect needed');
+    calculator.setState(stateForItems(managerItems), { allowUndo: false });
+    if (isValidBounds(bounds)) calculator.setMathBounds(bounds);
+    calculator.resize();
+  } finally {
+    window.setTimeout(() => { isApplyingGraphState = false; }, 160);
   }
+}
+
+function renderPreview(overrideItem) {
+  if (!previewCalculator || !graphState) return;
+  const bounds = roomViewport || getViewport() || defaultViewportBounds;
+  try {
+    previewCalculator.setState(stateForItems(managerItems, overrideItem), { allowUndo: false });
+    if (isValidBounds(bounds)) previewCalculator.setMathBounds(bounds);
+    previewCalculator.resize();
+  } catch (error) {
+    console.warn('Preview could not be updated:', error);
+  }
+}
+
+function resizeCalculators() {
+  requestAnimationFrame(() => {
+    calculator?.resize();
+    previewCalculator?.resize();
+    window.setTimeout(() => {
+      calculator?.resize();
+      previewCalculator?.resize();
+    }, 180);
+  });
 }
 
 async function loadDesmos() {
   if (window.Desmos) return;
   await new Promise((resolve, reject) => {
     const script = document.createElement('script');
-    script.src = `https://www.desmos.com/api/v1.13/calculator.js?apiKey=${encodeURIComponent(config.DESMOS_API_KEY)}`;
+    script.src = 'https://www.desmos.com/api/v1.13/calculator.js?apiKey=' + encodeURIComponent(config.DESMOS_API_KEY);
     script.async = true;
     script.onload = resolve;
-    script.onerror = () => reject(new Error('Unable to load Desmos. Check your API key and internet connection.'));
+    script.onerror = () => reject(new Error('Unable to load Desmos. Check the API key and internet connection.'));
     document.head.appendChild(script);
   });
 }
 
-async function initialise() {
-  if (!configReady) {
-    setConnection('offline', 'Configuration needed');
-    showToast('First copy config.example.js to config.js and add your API keys.');
-    elements.footerMessage.textContent = 'Configuration required — see README.md.';
-    return;
-  }
+function calculatorOptions() {
+  return {
+    expressions: false,
+    expressionsTopbar: false,
+    settingsMenu: false,
+    keypad: false,
+    zoomButtons: true,
+    pointsOfInterest: false,
+    trace: false,
+    folders: true,
+    notes: true,
+    images: false,
+    sliders: true,
+    actions: false,
+    links: false,
+    pasteGraphLink: false,
+    lockViewport: false,
+    autosize: true,
+    projectorMode: false
+  };
+}
 
-  supabase = createClient(config.SUPABASE_URL, config.SUPABASE_PUBLISHABLE_KEY, {
-    realtime: { params: { eventsPerSecond: 20 } }
+function initialiseCalculators() {
+  calculator = window.Desmos.GraphingCalculator(elements.calculator, calculatorOptions());
+  previewCalculator = window.Desmos.GraphingCalculator(elements.editorPreview, calculatorOptions());
+  calculator.observe('graphpaperBounds', () => {
+    if (!currentRoomId || isApplyingGraphState) return;
+    roomViewport = getViewport();
+    saveViewport(currentRoomId, roomViewport);
   });
-
-  try {
-    await loadDesmos();
-    calculator = window.Desmos.GraphingCalculator(elements.calculator, {
-      expressions: true,
-      settingsMenu: true,
-      zoomButtons: true,
-      keypad: true,
-      expressionsTopbar: true,
-      pointsOfInterest: true,
-      trace: true,
-      folders: true,
-      notes: true,
-      sliders: true,
-      images: true,
-      autosize: true
-    });
-
-    calculator.observeEvent('change', onCalculatorChange);
-    calculator.observe('graphpaperBounds', onViewportChange);
-    refreshBaselines();
-
-    elements.newRoomButton.disabled = false;
-    elements.createRoomButton.disabled = false;
-    elements.homePrimaryButton.disabled = false;
-    setConnection('offline', 'Not in a room');
-
-    if (roomFromUrl) {
-      if (identifyCollaborator()) await joinRoom(roomFromUrl);
-      else history.replaceState({}, '', location.pathname);
-    }
-  } catch (error) {
-    console.error(error);
-    showToast(error.message || 'Initialisation failed.');
-    setConnection('offline', 'Setup error');
-  }
+  resizeCalculators();
 }
 
-function onCalculatorChange(eventName, event) {
-  if (!calculator) return;
-  // Programmatic Desmos changes include remote operations. Do not rebuild the
-  // entire baseline here: that could accidentally mark a user's still-pending
-  // local keystrokes as already synchronized. Remote handlers update the
-  // specific expression baseline that they apply.
-  if (isApplyingRemote || !event?.isUserInitiated) return;
-  if (!currentRoomId) {
-    refreshBaselines();
+async function callRpc(name, args) {
+  const result = await supabase.rpc(name, args);
+  if (result.error) throw result.error;
+  return result.data;
+}
+
+async function loadManagerData({ silent = false } = {}) {
+  if (!currentRoomId) return;
+  if (!silent) setSaveLabel('Loading items…');
+  const data = await callRpc('collab_manager_list', { p_room_id: currentRoomId });
+  managerItems = Array.isArray(data?.items) ? data.items : [];
+  managerLocks = Array.isArray(data?.locks) ? data.locks : [];
+  managerRevision = Number(data?.revision || 0);
+  renderFolderTree();
+  renderItemList();
+  renderGraph();
+  if (currentEditor) updateEditorPreview();
+  if (!silent) setSaveLabel('All changes saved');
+}
+
+function renderFolderTree() {
+  elements.folderTree.replaceChildren();
+  const allButton = document.createElement('button');
+  allButton.type = 'button';
+  allButton.className = 'folder-tree-item' + (currentFolderId === null ? ' active' : '');
+  allButton.textContent = '▦  All Items';
+  allButton.addEventListener('click', () => {
+    currentFolderId = null;
+    renderFolderTree();
+    renderItemList();
+  });
+  elements.folderTree.appendChild(allButton);
+
+  const folders = managerItems.filter((item) => item.kind === 'folder');
+  function appendFolder(folder, depth) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'folder-tree-item' + (currentFolderId === folder.id ? ' active' : '');
+    button.style.paddingLeft = (12 + depth * 17) + 'px';
+    button.textContent = '▰  ' + (folder.title || 'Untitled folder');
+    button.addEventListener('click', () => {
+      currentFolderId = folder.id;
+      renderFolderTree();
+      renderItemList();
+    });
+    elements.folderTree.appendChild(button);
+    folders.filter((child) => child.parentId === folder.id)
+      .sort((a, b) => Number(a.sortOrder || 0) - Number(b.sortOrder || 0))
+      .forEach((child) => appendFolder(child, depth + 1));
+  }
+  folders.filter((folder) => !folder.parentId).forEach((folder) => appendFolder(folder, 0));
+  const selected = currentFolderId ? getItem(currentFolderId) : null;
+  elements.currentFolderLabel.textContent = selected ? selected.title : 'All Items';
+}
+
+function kindLabel(kind) {
+  return ({
+    expression: 'ƒ  Expression',
+    note: '≡  Note',
+    table: '▤  Table',
+    folder: '▰  Folder',
+    slider: '↔  Slider'
+  })[kind] || 'Item';
+}
+
+function makeButton(label, className, onClick) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = className;
+  button.textContent = label;
+  button.addEventListener('click', onClick);
+  return button;
+}
+
+function renderItemList() {
+  elements.itemList.replaceChildren();
+  const items = directChildren(currentFolderId);
+  if (!items.length) {
+    const empty = document.createElement('div');
+    empty.className = 'manager-empty';
+    empty.textContent = currentFolderId
+      ? 'This folder is empty. Add an item or create a subfolder.'
+      : 'No items yet. Add an expression, note, table, folder, or slider.';
+    elements.itemList.appendChild(empty);
     return;
   }
 
-  window.clearTimeout(localChangeTimer);
-  localChangeTimer = window.setTimeout(() => flushLocalChanges(), 90);
+  for (const item of items) {
+    const row = document.createElement('article');
+    row.className = 'manager-item-row';
+    const main = document.createElement('div');
+    main.className = 'manager-item-main';
+    const type = document.createElement('span');
+    type.className = 'item-kind item-kind-' + item.kind;
+    type.textContent = kindLabel(item.kind);
+    const title = document.createElement('strong');
+    title.className = 'manager-item-title';
+    title.textContent = item.title || 'Untitled';
+    const summary = document.createElement('span');
+    summary.className = 'manager-item-summary';
+    if (item.kind === 'expression') summary.textContent = item.content?.latex || '';
+    else if (item.kind === 'note') summary.textContent = String(item.content?.text || '').slice(0, 100);
+    else if (item.kind === 'slider') summary.textContent = (item.content?.variable || 'a') + ' = ' + (item.content?.value ?? 1);
+    else if (item.kind === 'table') summary.textContent = (item.content?.columns || []).length + ' columns';
+    else summary.textContent = directChildren(item.id).length + ' items';
+    main.append(type, title, summary);
 
-  const currentViewFingerprint = stableStringify(stripExpressions(calculator.getState()));
-  if (currentViewFingerprint !== lastViewFingerprint) {
-    window.clearTimeout(viewSaveTimer);
-    viewSaveTimer = window.setTimeout(() => persistViewState(), 180);
-  }
-}
-
-function onViewportChange() {
-  if (!currentRoomId || isApplyingRemote || !calculator) return;
-
-  // Persist graphpaper bounds only in this browser's local storage.
-  const bounds = getCurrentViewportBounds();
-  if (bounds) saveLocalViewport(currentRoomId, bounds);
-}
-
-async function flushLocalChanges() {
-  if (!calculator || !currentRoomId) return;
-  const nextMap = mapExpressions(calculator.getExpressions());
-  const operations = [];
-
-  for (const [id, expression] of nextMap.entries()) {
-    const previous = lastExpressions.get(id);
-    if (!previous || stableStringify(previous) !== stableStringify(expression)) {
-      operations.push({ type: 'upsert', id, expression });
-    }
-  }
-  for (const id of lastExpressions.keys()) {
-    if (!nextMap.has(id)) operations.push({ type: 'delete', id });
-  }
-
-  if (operations.length === 0) return;
-
-  setSaveLabel('Saving changes…');
-  let allSucceeded = true;
-  for (const operation of operations) {
-    const succeeded = await enqueue(async () => {
-      const { data, error } = await supabase.rpc('apply_collab_expression_op', {
-        p_room_id: currentRoomId,
-        p_op_type: operation.type,
-        p_expression_id: operation.id,
-        p_expression: operation.expression || null,
-        p_editor_name: activeCollaborator?.name || elements.displayName.value.trim() || 'Guest'
+    const actions = document.createElement('div');
+    actions.className = 'manager-item-actions';
+    const lock = getLock(item.id);
+    if (item.kind === 'slider') {
+      const slider = document.createElement('input');
+      slider.type = 'range';
+      slider.className = 'manager-slider';
+      slider.min = String(item.content?.min ?? 0);
+      slider.max = String(item.content?.max ?? 10);
+      slider.step = String(item.content?.step ?? 1);
+      slider.value = String(item.content?.value ?? 1);
+      slider.disabled = Boolean(lock && lock.clientId !== clientId);
+      slider.setAttribute('aria-label', (item.content?.variable || 'Slider') + ' value');
+      const output = document.createElement('output');
+      output.className = 'slider-value';
+      output.textContent = slider.value;
+      slider.addEventListener('pointerdown', () => void startSliderSession(item, slider, output));
+      slider.addEventListener('focus', () => void startSliderSession(item, slider, output));
+      slider.addEventListener('input', () => {
+        output.textContent = slider.value;
+        queueSliderValue(item, slider, output);
       });
-      roomEditorMap = data.expression_editors || roomEditorMap;
-      renderEditorStatus();
-      if (error) throw error;
-
-      const operationRevision = Number(data.revision);
-      currentRevision = Math.max(currentRevision, operationRevision);
-
-      // Only advance this expression's acknowledged baseline if this commit is
-      // newer than the last operation already observed for that expression.
-      const knownRevision = lastExpressionRevisions.get(operation.id) ?? -1;
-      if (operationRevision >= knownRevision) {
-        if (operation.type === 'delete') lastExpressions.delete(operation.id);
-        else lastExpressions.set(operation.id, operation.expression);
-        lastExpressionRevisions.set(operation.id, operationRevision);
-      }
-
-      const payload = { clientId, revision: operationRevision, operation, editorName: activeCollaborator?.name || 'Unknown' };
-      await channel?.send({ type: 'broadcast', event: 'expression_op', payload });
-      setSaveLabel('All changes saved');
-    });
-    if (!succeeded) {
-      allSucceeded = false;
-      break;
+      slider.addEventListener('pointerup', () => void endSliderSession(item.id));
+      slider.addEventListener('pointercancel', () => void endSliderSession(item.id));
+      slider.addEventListener('change', () => void endSliderSession(item.id));
+      slider.addEventListener('blur', () => void endSliderSession(item.id));
+      actions.append(slider, output);
     }
-  }
-
-  // If the user typed again while a previous write was in flight, queue the
-  // newest value as a follow-up operation. Failed writes wait for a new edit
-  // or reconnection instead of entering an uncontrolled retry loop.
-  const latestMap = mapExpressions(calculator.getExpressions());
-  if (allSucceeded && !sameExpressionMaps(latestMap, lastExpressions)) {
-    window.clearTimeout(localChangeTimer);
-    localChangeTimer = window.setTimeout(() => void flushLocalChanges(), 80);
+    if (lock && lock.clientId !== clientId) {
+      const lockNote = document.createElement('span');
+      lockNote.className = 'item-lock-note';
+      lockNote.textContent = 'Editing: ' + lock.editorName;
+      actions.appendChild(lockNote);
+    } else {
+      actions.appendChild(makeButton(item.kind === 'slider' ? 'Settings' : 'Edit', 'button button-quiet', () => void openEditor(item.id)));
+    }
+    if (item.kind === 'folder') {
+      actions.appendChild(makeButton('Open', 'button button-quiet', () => {
+        currentFolderId = item.id;
+        renderFolderTree();
+        renderItemList();
+      }));
+    }
+    const deleteButton = makeButton('Delete', 'button button-danger-quiet', () => void deleteItem(item));
+    deleteButton.disabled = Boolean(lock && lock.clientId !== clientId);
+    actions.appendChild(deleteButton);
+    row.append(main, actions);
+    elements.itemList.appendChild(row);
   }
 }
 
-function sameExpressionMaps(left, right) {
-  if (left.size !== right.size) return false;
-  for (const [id, expression] of left.entries()) {
-    if (!right.has(id) || stableStringify(expression) !== stableStringify(right.get(id))) return false;
+async function acquireItemLock(itemId) {
+  const personName = activeCollaborator?.name || elements.displayName.value || 'Teammate';
+  const result = await callRpc('collab_manager_acquire_lock', {
+    p_room_id: currentRoomId,
+    p_item_id: itemId,
+    p_client_id: clientId,
+    p_editor_name: personName
+  });
+  if (!result?.acquired) {
+    await loadManagerData({ silent: true });
+    showToast((result?.editorName || 'Another collaborator') + ' is editing this item.');
+    return false;
   }
+  await channel?.send({ type: 'broadcast', event: 'manager_lock_changed', payload: { itemId, clientId } });
   return true;
 }
 
-async function persistViewState() {
-  if (!calculator || !currentRoomId || !channel) return;
-  const state = calculator.getState();
-  const viewFingerprint = stableStringify(stripExpressions(state));
-  if (viewFingerprint === lastViewFingerprint) return;
-
-  setSaveLabel('Saving graph settings…');
-
-  await enqueue(async () => {
-    const { data, error } = await supabase.rpc('save_collab_room_state', {
+async function releaseItemLock(itemId) {
+  if (!currentRoomId || !itemId) return;
+  try {
+    await callRpc('collab_manager_release_lock', {
       p_room_id: currentRoomId,
-      p_state: state
+      p_item_id: itemId,
+      p_client_id: clientId
     });
-    if (error) throw error;
+    await channel?.send({ type: 'broadcast', event: 'manager_lock_changed', payload: { itemId, released: true } });
+  } catch (error) {
+    console.warn('Could not release item lock:', error);
+  }
+}
 
-    currentRevision = Math.max(currentRevision, Number(data.revision));
-    lastViewFingerprint = viewFingerprint;
-    setSaveLabel('All changes saved');
+function stopEditorHeartbeat() {
+  if (editorHeartbeat) window.clearInterval(editorHeartbeat);
+  editorHeartbeat = null;
+}
+
+function startEditorHeartbeat(itemId) {
+  stopEditorHeartbeat();
+  editorLockLost = false;
+  editorHeartbeat = window.setInterval(async () => {
+    if (!currentRoomId || !currentEditor || currentEditor.id !== itemId) return;
+    try {
+      const result = await callRpc('collab_manager_acquire_lock', {
+        p_room_id: currentRoomId,
+        p_item_id: itemId,
+        p_client_id: clientId,
+        p_editor_name: activeCollaborator?.name || elements.displayName.value || 'Teammate'
+      });
+      if (!result?.acquired) {
+        editorLockLost = true;
+        elements.editorLockLabel.textContent = 'Lock lost — ' + (result?.editorName || 'another editor') + ' owns this item';
+        elements.editorSaveButton.disabled = true;
+        stopEditorHeartbeat();
+      }
+    } catch (error) {
+      console.warn('Editor lock heartbeat failed:', error);
+    }
+  }, 25000);
+}
+
+function fieldLabel(label, control, hint = '') {
+  const wrap = document.createElement('label');
+  wrap.className = 'editor-field';
+  const title = document.createElement('span');
+  title.className = 'editor-field-label';
+  title.textContent = label;
+  wrap.append(title, control);
+  if (hint) {
+    const help = document.createElement('small');
+    help.textContent = hint;
+    wrap.appendChild(help);
+  }
+  return wrap;
+}
+
+function createControl(tag, props = {}) {
+  const control = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === 'value') control.value = value;
+    else control.setAttribute(key, String(value));
+  }
+  control.classList.add('editor-control');
+  return control;
+}
+
+function parseTableText(value) {
+  const lines = String(value || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (lines.length < 2) throw new Error('A table needs a header row and at least one data row.');
+  const separator = lines[0].includes('\t') ? '\t' : ',';
+  const rows = lines.map((line) => line.split(separator).map((cell) => cell.trim()));
+  const headers = rows.shift();
+  if (headers.length < 2 || headers.some((header) => !header)) {
+    throw new Error('Enter at least two column names in the first row.');
+  }
+  return headers.map((latex, index) => ({
+    latex,
+    values: rows.map((row) => row[index] ?? '')
+  }));
+}
+
+function tableTextFromContent(content) {
+  const columns = content?.columns || [];
+  if (!columns.length) return 'x,y\n1,1\n2,4\n3,9';
+  const rowCount = Math.max(0, ...columns.map((column) => (column.values || []).length));
+  const rows = [columns.map((column) => column.latex).join(',')];
+  for (let index = 0; index < rowCount; index += 1) {
+    rows.push(columns.map((column) => column.values?.[index] ?? '').join(','));
+  }
+  return rows.join('\n');
+}
+
+function currentDraftFromForm() {
+  if (!currentEditor) return null;
+  const fields = currentEditor.controls;
+  const title = fields.title?.value.trim() || (currentEditor.kind[0].toUpperCase() + currentEditor.kind.slice(1));
+  let content = {};
+  if (currentEditor.kind === 'expression') {
+    content = {
+      latex: fields.latex.value.trim(),
+      color: fields.color.value,
+      lineWidth: Number(fields.lineWidth.value),
+      lineOpacity: 1 - Math.max(0, Math.min(100, Number(fields.lineOpacity.value))) / 100,
+      lineStyle: fields.lineStyle.value
+    };
+  } else if (currentEditor.kind === 'note') {
+    content = { text: fields.text.value };
+  } else if (currentEditor.kind === 'table') {
+    content = { columns: parseTableText(fields.table.value) };
+  } else if (currentEditor.kind === 'slider') {
+    content = {
+      variable: fields.variable.value.trim(),
+      value: Number(fields.value.value),
+      min: Number(fields.min.value),
+      max: Number(fields.max.value),
+      step: Number(fields.step.value),
+      color: '#326fd1'
+    };
+  }
+  return {
+    id: currentEditor.id,
+    kind: currentEditor.kind,
+    title,
+    parentId: currentEditor.parentId,
+    sortOrder: currentEditor.sortOrder,
+    content
+  };
+}
+
+function updateEditorPreview() {
+  try {
+    const draft = currentDraftFromForm();
+    if (draft) renderPreview(draft);
+  } catch (error) {
+    elements.editorPreview.dataset.previewError = error.message;
+  }
+}
+
+function buildEditorFields(item, kind) {
+  elements.editorFields.replaceChildren();
+  const controls = {};
+  const title = createControl('input', { type: 'text', maxlength: '120', value: item?.title || ('New ' + kind) });
+  controls.title = title;
+  elements.editorFields.appendChild(fieldLabel('Item name', title));
+
+  function addTextArea(key, value, label, hint = '') {
+    const control = createControl('textarea', { rows: '4', value });
+    controls[key] = control;
+    elements.editorFields.appendChild(fieldLabel(label, control, hint));
+  }
+  function addInput(key, type, value, label, attrs = {}) {
+    const control = createControl('input', { type, value, ...attrs });
+    controls[key] = control;
+    elements.editorFields.appendChild(fieldLabel(label, control));
+  }
+
+  const content = item?.content || {};
+  if (kind === 'expression') {
+    addTextArea('latex', content.latex || 'y=x^2', 'Expression (LaTeX)');
+    addInput('color', 'color', content.color || '#326fd1', 'Color');
+    addInput('lineWidth', 'number', String(content.lineWidth ?? 2.5), 'Line Thickness', { min: '0.5', max: '12', step: '0.25' });
+    addInput('lineOpacity', 'range', String(Math.round((1 - Number(content.lineOpacity ?? 0.9)) * 100)), 'Line Transparency', { min: '0', max: '100', step: '1' });
+    const select = createControl('select');
+    [['SOLID', 'Solid'], ['DASHED', 'Dashed'], ['DOTTED', 'Dotted']].forEach((option) => {
+      const element = document.createElement('option');
+      element.value = option[0];
+      element.textContent = option[1];
+      select.appendChild(element);
+    });
+    select.value = content.lineStyle || 'SOLID';
+    controls.lineStyle = select;
+    elements.editorFields.appendChild(fieldLabel('Line Style', select));
+  } else if (kind === 'note') {
+    addTextArea('text', content.text || '', 'Note content', 'Text will be stored as a Note item.');
+  } else if (kind === 'table') {
+    addTextArea('table', tableTextFromContent(content), 'Table data', 'CSV or tab-separated values. First row = column names; following rows = data.');
+  } else if (kind === 'slider') {
+    addInput('variable', 'text', content.variable || 'a', 'Variable name', { pattern: '[A-Za-z][A-Za-z0-9_]*' });
+    addInput('value', 'number', String(content.value ?? 1), 'Initial value');
+    addInput('min', 'number', String(content.min ?? 0), 'Minimum');
+    addInput('max', 'number', String(content.max ?? 10), 'Maximum');
+    addInput('step', 'number', String(content.step ?? 1), 'Step');
+  }
+
+  currentEditor.controls = controls;
+  elements.editorFields.querySelectorAll('input, textarea, select').forEach((control) => {
+    control.addEventListener('input', updateEditorPreview);
+    control.addEventListener('change', updateEditorPreview);
   });
 }
 
-async function handleExpressionBroadcast(payload) {
-  if (!payload || payload.clientId === clientId) return;
-  const revision = Number(payload.revision);
-  if (!Number.isFinite(revision) || revision <= currentRevision) return;
-
-  if (revision !== currentRevision + 1) {
-    await recoverRoomState();
-    return;
+async function ensurePreviewCalculator() {
+  if (!previewCalculator) {
+    previewCalculator = window.Desmos.GraphingCalculator(elements.editorPreview, calculatorOptions());
   }
+  resizeCalculators();
+}
 
-  const operation = payload.operation;
-  if (!operation || !calculator) return;
-  isApplyingRemote = true;
-  try {
-    if (operation.type === 'delete') {
-      calculator.removeExpression({ id: operation.id });
-    } else if (operation.type === 'upsert') {
-      calculator.setExpression(operation.expression);
-    }
-    currentRevision = revision;
-    if (operation.type === 'delete') { delete roomEditorMap[operation.id]; }
-    else { roomEditorMap[operation.id] = { name: payload.editorName || 'Unknown', updated_at: new Date().toISOString() }; }
-    renderEditorStatus();
-    if (operation.type === 'delete') lastExpressions.delete(operation.id);
-    else lastExpressions.set(operation.id, operation.expression);
-    lastExpressionRevisions.set(operation.id, revision);
-    setSaveLabel('Live — changes received');
-  } catch (error) {
-    console.warn('Expression operation could not be applied incrementally; loading canonical state.', error);
-    await recoverRoomState();
-  } finally {
-    window.setTimeout(() => {
-      isApplyingRemote = false;
-    }, 100);
+async function openEditor(itemId = null, createKind = null) {
+  if (!currentRoomId) return;
+  const existing = itemId ? getItem(itemId) : null;
+  const kind = existing?.kind || createKind;
+  if (!kind || kind === 'legacy') return;
+  const id = existing?.id || safeRandomId();
+  if (!await acquireItemLock(id)) return;
+
+  currentEditor = {
+    id,
+    kind,
+    isNew: !existing,
+    parentId: existing?.parentId ?? currentFolderId,
+    sortOrder: existing?.sortOrder ?? (Math.max(0, ...directChildren(currentFolderId).map((item) => Number(item.sortOrder || 0))) + 1),
+    controls: null
+  };
+  elements.workspaceMain.hidden = true;
+  elements.editorScreen.hidden = false;
+  elements.editorScreen.classList.add('visible');
+  elements.editorTitle.textContent = (existing ? 'Edit ' : 'New ') + kindLabel(kind).split(' ').slice(1).join(' ');
+  elements.editorTypeLabel.textContent = kindLabel(kind);
+  elements.editorLockLabel.textContent = 'Locked by ' + (activeCollaborator?.name || elements.displayName.value);
+  elements.editorDeleteButton.hidden = !existing;
+  elements.editorSaveButton.disabled = false;
+  await ensurePreviewCalculator();
+  buildEditorFields(existing, kind);
+  updateEditorPreview();
+  startEditorHeartbeat(id);
+  elements.editorFields.querySelector('input, textarea, select')?.focus();
+}
+
+async function closeEditor({ release = true, returnToManager = true } = {}) {
+  if (!currentEditor) return;
+  const itemId = currentEditor.id;
+  stopEditorHeartbeat();
+  currentEditor = null;
+  elements.editorScreen.hidden = true;
+  elements.editorScreen.classList.remove('visible');
+  elements.workspaceMain.hidden = false;
+  if (release) await releaseItemLock(itemId);
+  if (returnToManager) {
+    await loadManagerData({ silent: true });
+    resizeCalculators();
   }
 }
 
-function updatePresence() {
-  if (!channel) return;
-  const state = channel.presenceState();
-  const people = [];
-  for (const entries of Object.values(state)) {
-    for (const entry of entries) {
-      if (entry?.user_id && !people.some((person) => person.user_id === entry.user_id)) people.push(entry);
+async function saveEditor() {
+  if (!currentEditor || editorLockLost) return;
+  let draft;
+  try {
+    draft = currentDraftFromForm();
+    if (draft.kind === 'expression' && !draft.content.latex) throw new Error('Expression cannot be empty.');
+    if (draft.kind === 'expression' && !(draft.content.lineWidth > 0)) throw new Error('Line thickness must be greater than zero.');
+    if (draft.kind === 'slider') {
+      if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(draft.content.variable)) throw new Error('Use a variable name such as a or slider_1.');
+      if (!(draft.content.max > draft.content.min)) throw new Error('Maximum must be greater than minimum.');
+      if (!(draft.content.step > 0)) throw new Error('Step must be greater than zero.');
+      if (draft.content.value < draft.content.min || draft.content.value > draft.content.max) throw new Error('Initial value must be inside the slider bounds.');
     }
+  } catch (error) {
+    showToast(error.message);
+    return;
   }
 
-  elements.presenceList.replaceChildren();
-  for (const person of people.slice(0, 4)) {
-    const avatar = document.createElement('span');
-    avatar.className = 'presence-avatar';
-    avatar.style.backgroundColor = person.color || colorFor(person.user_id);
-    avatar.textContent = String(person.name || 'G').trim().charAt(0).toUpperCase();
-    avatar.title = person.name || 'Guest';
-    elements.presenceList.appendChild(avatar);
+  elements.editorSaveButton.disabled = true;
+  elements.editorLockLabel.textContent = 'Saving…';
+  try {
+    const result = await callRpc('collab_manager_save_item', {
+      p_room_id: currentRoomId,
+      p_item_id: draft.id,
+      p_kind: draft.kind,
+      p_title: draft.title,
+      p_parent_id: draft.parentId,
+      p_content: draft.content,
+      p_sort_order: draft.sortOrder,
+      p_client_id: clientId,
+      p_editor_name: activeCollaborator?.name || elements.displayName.value || 'Teammate'
+    });
+    const savedId = draft.id;
+    managerRevision = Number(result?.revision || managerRevision);
+    stopEditorHeartbeat();
+    currentEditor = null;
+    elements.editorScreen.hidden = true;
+    elements.editorScreen.classList.remove('visible');
+    elements.workspaceMain.hidden = false;
+    await releaseItemLock(savedId);
+    await loadManagerData({ silent: true });
+    await channel?.send({ type: 'broadcast', event: 'manager_changed', payload: { itemId: savedId, revision: managerRevision } });
+    showToast('Saved and synced to the room.');
+  } catch (error) {
+    console.error(error);
+    elements.editorLockLabel.textContent = 'Save failed — your draft is still open';
+    showToast('Could not save: ' + error.message);
+  } finally {
+    elements.editorSaveButton.disabled = false;
   }
-  if (people.length > 4) {
-    const more = document.createElement('span');
-    more.className = 'presence-more';
-    more.textContent = `+${people.length - 4}`;
-    elements.presenceList.appendChild(more);
+}
+
+async function deleteItem(item) {
+  if (!item || !currentRoomId) return;
+  if (!window.confirm('Delete "' + (item.title || 'this item') + '"?')) return;
+  if (!await acquireItemLock(item.id)) return;
+  try {
+    const result = await callRpc('collab_manager_delete_item', {
+      p_room_id: currentRoomId, p_item_id: item.id, p_client_id: clientId
+    });
+    managerRevision = Number(result?.revision || managerRevision);
+    await releaseItemLock(item.id);
+    if (currentFolderId === item.id) currentFolderId = null;
+    await loadManagerData({ silent: true });
+    await channel?.send({ type: 'broadcast', event: 'manager_changed', payload: { itemId: item.id, deleted: true, revision: managerRevision } });
+    showToast('Item deleted.');
+  } catch (error) {
+    await releaseItemLock(item.id);
+    showToast(error.message || 'Could not delete item.');
   }
-  elements.presenceCount.textContent = `${people.length} online`;
+}
+
+async function startSliderSession(item, input, output) {
+  if (sliderSessions.has(item.id)) return sliderSessions.get(item.id);
+  const initialValue = Number(input.value);
+  const session = {
+    lockPromise: acquireItemLock(item.id),
+    acquired: false,
+    timer: null,
+    pending: Promise.resolve(),
+    value: initialValue,
+    initialValue,
+    input,
+    output
+  };
+  sliderSessions.set(item.id, session);
+  session.acquired = await session.lockPromise;
+  if (!session.acquired) {
+    input.disabled = true;
+    return session;
+  }
+  if (session.value !== session.initialValue) queueSliderValue(item, input, output);
+  return session;
+}
+
+function queueSliderValue(item, input, output) {
+  let session = sliderSessions.get(item.id);
+  if (!session) {
+    void startSliderSession(item, input, output).then((created) => {
+      if (created?.acquired) queueSliderValue(item, input, output);
+    });
+    return;
+  }
+  session.value = Number(input.value);
+  if (!session.acquired) return;
+  window.clearTimeout(session.timer);
+  session.timer = window.setTimeout(() => {
+    session.pending = session.pending.then(() => commitSliderValue(item, session));
+  }, 120);
+}
+
+async function commitSliderValue(item, session) {
+  if (!session.acquired || !Number.isFinite(session.value)) return;
+  const value = session.value;
+  try {
+    const result = await callRpc('collab_manager_update_slider', {
+      p_room_id: currentRoomId, p_item_id: item.id, p_value: value, p_client_id: clientId
+    });
+    const updated = { ...item, content: result.content };
+    const index = managerItems.findIndex((entry) => entry.id === item.id);
+    if (index >= 0) managerItems[index] = updated;
+    managerRevision = Number(result.revision || managerRevision);
+    renderGraph();
+    await channel?.send({ type: 'broadcast', event: 'manager_changed', payload: { itemId: item.id, sliderValue: value, revision: managerRevision } });
+  } catch (error) {
+    showToast('Slider update failed: ' + error.message);
+    await loadManagerData({ silent: true });
+  }
+}
+
+async function endSliderSession(itemId) {
+  const session = sliderSessions.get(itemId);
+  if (!session) return;
+  window.clearTimeout(session.timer);
+  if (!session.acquired) await session.lockPromise;
+  if (session.acquired) {
+    session.pending = session.pending.then(async () => {
+      const item = getItem(itemId);
+      if (item && Number(item.content?.value) !== session.value) await commitSliderValue(item, session);
+    });
+    await session.pending;
+    await releaseItemLock(itemId);
+  }
+  sliderSessions.delete(itemId);
+  if (session.input) session.input.disabled = false;
 }
 
 async function joinRoom(roomId) {
@@ -608,95 +908,67 @@ async function joinRoom(roomId) {
     setConnection('connecting', 'Joining room…');
     setSaveLabel('Loading room…');
     elements.workspace.hidden = false;
+    elements.workspaceMain.hidden = false;
+    elements.editorScreen.hidden = true;
+    elements.roomManager.hidden = true;
     elements.welcomePanel.hidden = true;
-    elements.shareButton.disabled = true;
-    elements.roomMenuButton.disabled = true;
 
     const cleanId = String(roomId).trim();
-    const savedViewport = getSavedLocalViewport(cleanId);
-    const fallbackViewport =
-      defaultViewportBounds || getCurrentViewportBounds() ||
-      { left: -10, right: 10, bottom: -10, top: 10 };
+    const savedViewport = getSavedViewport(cleanId);
+    const fallbackViewport = defaultViewportBounds || getViewport() || { left: -10, right: 10, bottom: -10, top: 10 };
+    if (!defaultViewportBounds) defaultViewportBounds = structuredClone(fallbackViewport);
+    roomViewport = savedViewport || defaultViewportBounds;
 
-    if (!defaultViewportBounds) {
-      defaultViewportBounds = structuredClone(fallbackViewport);
-    }
-
-    const localViewport = savedViewport || defaultViewportBounds;
-
-    const firstState = await supabase.rpc('get_collab_room', { p_room_id: cleanId });
-    if (firstState.error) throw firstState.error;
-    if (!firstState.data) throw new Error('Room not found. The invitation link may be invalid.');
-
+    const room = await callRpc('get_collab_room', { p_room_id: cleanId });
     currentRoomId = cleanId;
-    currentRevision = Number(firstState.data.revision);
-    applyFullState(firstState.data.graph_state, localViewport);
-    saveLocalViewport(cleanId, localViewport);
-    elements.workspace.classList.add('ready');
-    resizeCalculator();
-    elements.roomLabel.textContent = `Room ${cleanId.slice(0, 8)}`;
+    currentRevision = Number(room.revision || 0);
+    currentRoomName = room.room_name || ('Room ' + cleanId.slice(0, 8));
+    graphState = structuredClone(room.graph_state || {});
+    saveViewport(cleanId, roomViewport);
+    elements.roomLabel.textContent = currentRoomName;
     elements.shareButton.disabled = false;
     elements.roomMenuButton.disabled = false;
-    currentRoomName = firstState.data.room_name || `Room ${cleanId.slice(0, 8)}`;
-    roomEditorMap = firstState.data.expression_editors || {};
-    renderEditorStatus();
-    localStorage.setItem(RECENT_ROOM_KEY, cleanId);
-    elements.roomLabel.textContent = currentRoomName;
-    elements.footerMessage.textContent = `Room ${cleanId.slice(0, 8)} is ready.`;
-    history.replaceState({}, '', `${location.pathname}?room=${encodeURIComponent(cleanId)}`);
+    elements.footerMessage.textContent = currentRoomName + ' is ready.';
+    history.replaceState({}, '', location.pathname + '?room=' + encodeURIComponent(cleanId));
 
     if (channel) await supabase.removeChannel(channel);
-    channel = supabase.channel(`collab-room:${cleanId}`, {
-      config: {
-        private: false,
-        broadcast: { self: false, ack: true },
-        presence: { key: clientId }
-      }
+    channel = supabase.channel('collab-room:' + cleanId, {
+      config: { private: false, broadcast: { self: false, ack: true }, presence: { key: clientId } }
     });
-
     channel
-      .on('broadcast', { event: 'expression_op' }, ({ payload }) => void handleExpressionBroadcast(payload))
+      .on('broadcast', { event: 'manager_changed' }, () => void loadManagerData({ silent: true }))
+      .on('broadcast', { event: 'manager_lock_changed' }, () => void loadManagerData({ silent: true }))
       .on('presence', { event: 'sync' }, updatePresence)
       .on('presence', { event: 'join' }, updatePresence)
       .on('presence', { event: 'leave' }, updatePresence);
 
-    let firstSubscription = true;
+    await loadManagerData({ silent: true });
+    renderGraph();
+    resizeCalculators();
+
     channel.subscribe(async (status) => {
       if (status === 'SUBSCRIBED') {
         setConnection('online', 'Connected');
         try {
           await channel.track({
             user_id: clientId,
-            name: activeCollaborator?.name || elements.displayName.value.trim() || 'Guest',
+            name: activeCollaborator?.name || elements.displayName.value || 'Teammate',
             color: userColor,
             joined_at: new Date().toISOString()
           });
           updatePresence();
-          // Fetch once after subscribing so edits made between the initial read and
-          // WebSocket subscription are not missed.
-          await recoverRoomState();
-          if (currentRoomId) {
-            const currentMap = mapExpressions(calculator.getExpressions());
-            if (!sameExpressionMaps(currentMap, lastExpressions)) void flushLocalChanges();
-            if (stableStringify(stripExpressions(calculator.getState())) !== lastViewFingerprint) {
-              void persistViewState();
-            }
-          }
+          await loadManagerData({ silent: true });
         } catch (error) {
-          console.error('Presence/re-sync failed:', error);
+          console.warn('Presence or room refresh failed:', error);
         }
-        if (firstSubscription) {
-          firstSubscription = false;
-          elements.workspace.classList.add('ready');
-          resizeCalculator();
-          setSaveLabel('All changes saved');
-        }
+        setSaveLabel('All changes saved');
       } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
         setConnection('offline', 'Connection problem');
       } else if (status === 'CLOSED') {
         setConnection('offline', 'Disconnected');
       }
     });
+    localStorage.setItem(RECENT_ROOM_KEY, cleanId);
   } catch (error) {
     console.error(error);
     currentRoomId = null;
@@ -716,11 +988,9 @@ async function createRoom() {
     elements.createRoomButton.disabled = true;
     elements.newRoomButton.disabled = true;
     setConnection('connecting', 'Creating room…');
-    const { data, error } = await supabase.rpc('create_collab_room', {
-      p_initial_state: calculator.getState()
-    });
-    if (error) throw error;
-    await joinRoom(data);
+    const result = await supabase.rpc('create_collab_room', { p_initial_state: calculator.getState() });
+    if (result.error) throw result.error;
+    await joinRoom(result.data);
     showToast('Room created. Copy the link to invite others.');
   } catch (error) {
     console.error(error);
@@ -733,12 +1003,16 @@ async function createRoom() {
 }
 
 async function createNewRoom() {
-  if (channel) {
-    await supabase.removeChannel(channel);
-    channel = null;
-  }
+  if (channel) await supabase.removeChannel(channel);
+  channel = null;
   currentRoomId = null;
   currentRevision = 0;
+  managerRevision = 0;
+  managerItems = [];
+  managerLocks = [];
+  graphState = null;
+  roomViewport = null;
+  currentFolderId = null;
   elements.presenceList.replaceChildren();
   elements.presenceCount.textContent = '0 online';
   elements.roomLabel.textContent = 'No room yet';
@@ -747,10 +1021,8 @@ async function createNewRoom() {
   elements.roomMenu.hidden = true;
   elements.workspace.hidden = true;
   elements.welcomePanel.hidden = false;
-  elements.workspace.classList.remove('ready');
   history.replaceState({}, '', location.pathname);
-  calculator.setBlank();
-  refreshBaselines();
+  calculator?.setBlank();
   setConnection('offline', 'Not in a room');
   setSaveLabel('Waiting for changes');
   elements.footerMessage.textContent = 'Create a room to begin collaborating.';
@@ -759,7 +1031,7 @@ async function createNewRoom() {
 
 async function shareRoom() {
   if (!currentRoomId) return;
-  const url = `${location.origin}${location.pathname}?room=${encodeURIComponent(currentRoomId)}`;
+  const url = location.origin + location.pathname + '?room=' + encodeURIComponent(currentRoomId);
   try {
     await navigator.clipboard.writeText(url);
     showToast('Invitation link copied to clipboard.');
@@ -767,16 +1039,6 @@ async function shareRoom() {
     window.prompt('Copy this invitation link:', url);
   }
 }
-
-function updateDisplayName() {
-  const name = elements.displayName.value.trim().slice(0, 24) || 'Guest';
-  elements.displayName.value = name;
-  try { sessionStorage.setItem('collab-desmos-name', name); } catch { /* ignore */ }
-  if (channel) {
-    void channel.track({ user_id: clientId, name: activeCollaborator?.name || name, color: userColor, joined_at: new Date().toISOString() });
-  }
-}
-
 
 function identifyCollaborator() {
   const pin = window.prompt('Enter your team PIN to continue:');
@@ -790,6 +1052,32 @@ function identifyCollaborator() {
   elements.displayName.value = person.name;
   try { sessionStorage.setItem('collab-desmos-name', person.name); } catch { /* ignore */ }
   return person;
+}
+
+function updatePresence() {
+  if (!channel) return;
+  const people = [];
+  for (const entries of Object.values(channel.presenceState())) {
+    for (const entry of entries) {
+      if (entry?.user_id && !people.some((person) => person.user_id === entry.user_id)) people.push(entry);
+    }
+  }
+  elements.presenceList.replaceChildren();
+  for (const person of people.slice(0, 4)) {
+    const avatar = document.createElement('span');
+    avatar.className = 'presence-avatar';
+    avatar.style.backgroundColor = person.color || colorFor(person.user_id);
+    avatar.textContent = String(person.name || 'G').trim().charAt(0).toUpperCase();
+    avatar.title = person.name || 'Teammate';
+    elements.presenceList.appendChild(avatar);
+  }
+  if (people.length > 4) {
+    const more = document.createElement('span');
+    more.className = 'presence-more';
+    more.textContent = '+' + (people.length - 4);
+    elements.presenceList.appendChild(more);
+  }
+  elements.presenceCount.textContent = people.length + ' online';
 }
 
 function setHomePrimaryLabel() {
@@ -817,46 +1105,38 @@ async function showRoomManager() {
   loading.textContent = 'Loading rooms…';
   elements.roomList.appendChild(loading);
   try {
-    const { data, error } = await supabase.rpc('list_collab_rooms');
-    if (error) throw error;
+    const result = await supabase.rpc('list_collab_rooms');
+    if (result.error) throw result.error;
     elements.roomList.replaceChildren();
-    if (!data?.length) {
+    if (!result.data?.length) {
       const empty = document.createElement('p');
       empty.className = 'manager-empty';
       empty.textContent = 'No rooms yet. Create a room to get started.';
       elements.roomList.appendChild(empty);
       return;
     }
-    for (const room of data) {
+    for (const room of result.data) {
       const card = document.createElement('article');
       card.className = 'room-card';
       const info = document.createElement('div');
       const title = document.createElement('h3');
-      title.textContent = room.room_name || `Room ${String(room.room_id).slice(0, 8)}`;
+      title.textContent = room.room_name || ('Room ' + String(room.room_id).slice(0, 8));
       const meta = document.createElement('p');
       const updated = room.updated_at ? new Date(room.updated_at).toLocaleString() : 'Unknown';
-      meta.textContent = `${room.expression_count ?? 0} expressions · Updated ${updated}`;
+      meta.textContent = (room.expression_count ?? 0) + ' items · Updated ' + updated;
       info.append(title, meta);
       const actions = document.createElement('div');
       actions.className = 'room-card-actions';
-      const rename = document.createElement('button');
-      rename.className = 'button button-quiet';
-      rename.textContent = 'Rename';
-      rename.addEventListener('click', async () => {
+      const rename = makeButton('Rename', 'button button-quiet', async () => {
         if (!identifyCollaborator()) return;
         const nextName = window.prompt('Enter a new room name:', room.room_name || 'Untitled room');
-        if (nextName === null) return;
-        await renameRoom(room.room_id, nextName);
+        if (nextName !== null) await renameRoom(room.room_id, nextName);
       });
-      const edit = document.createElement('button');
-      edit.className = 'button button-primary';
-      edit.textContent = 'Edit';
-      edit.addEventListener('click', async () => {
+      const open = makeButton('Open', 'button button-primary', async () => {
         if (!identifyCollaborator()) return;
-        elements.roomManager.hidden = true;
         await joinRoom(room.room_id);
       });
-      actions.append(rename, edit);
+      actions.append(rename, open);
       card.append(info, actions);
       elements.roomList.appendChild(card);
     }
@@ -865,24 +1145,18 @@ async function showRoomManager() {
     elements.roomList.replaceChildren();
     const failed = document.createElement('p');
     failed.className = 'manager-empty';
-    failed.textContent = `Could not load rooms: ${error.message}`;
+    failed.textContent = 'Could not load rooms: ' + error.message;
     elements.roomList.appendChild(failed);
   }
 }
 
 async function renameRoom(roomId, proposedName) {
   const roomName = String(proposedName || '').trim().slice(0, 60);
-  if (!roomName) {
-    showToast('Room name cannot be empty.');
-    return;
-  }
+  if (!roomName) return showToast('Room name cannot be empty.');
   try {
-    const { data, error } = await supabase.rpc('rename_collab_room', {
-      p_room_id: roomId,
-      p_room_name: roomName
-    });
-    if (error) throw error;
-    if (!data) throw new Error('Room not found.');
+    const result = await supabase.rpc('rename_collab_room', { p_room_id: roomId, p_room_name: roomName });
+    if (result.error) throw result.error;
+    if (!result.data) throw new Error('Room not found.');
     if (currentRoomId === roomId) {
       currentRoomName = roomName;
       elements.roomLabel.textContent = roomName;
@@ -890,8 +1164,7 @@ async function renameRoom(roomId, proposedName) {
     showToast('Room renamed.');
     if (!elements.roomManager.hidden) await showRoomManager();
   } catch (error) {
-    console.error(error);
-    showToast(`Could not rename room: ${error.message}`);
+    showToast('Could not rename room: ' + error.message);
   }
 }
 
@@ -903,76 +1176,82 @@ function returnHome() {
 }
 
 async function exportToDesmos() {
-  if (!currentRoomId || !supabase) return;
+  if (!currentRoomId) return;
   try {
-    const { data, error } = await supabase.rpc('get_collab_room', { p_room_id: currentRoomId });
-    if (error) throw error;
-    if (!data?.graph_state || typeof data.graph_state !== 'object') {
-      throw new Error('The saved room does not contain a valid Desmos graph state.');
-    }
-
-    // Supabase stores expressions as a plain array for collaborative updates.
-    // Desmos Calc.setState() expects the API state shape: expressions: { list: [...] }.
-    const exportState = structuredClone(data.graph_state);
-    const storedExpressions = exportState.expressions;
-    if (Array.isArray(storedExpressions)) {
-      exportState.expressions = { list: storedExpressions };
-    } else if (storedExpressions && typeof storedExpressions === 'object') {
-      exportState.expressions = {
-        ...storedExpressions,
-        list: Array.isArray(storedExpressions.list) ? storedExpressions.list : []
-      };
-    } else {
-      exportState.expressions = { list: [] };
-    }
-
-    const serialized = JSON.stringify(exportState);
-    const code = `Calc.setState(${serialized});`;
-    await navigator.clipboard.writeText(code);
-    window.open('https://www.desmos.com/calculator/pudx9wtney', '_blank', 'noopener');
+    const result = await supabase.rpc('get_collab_room', { p_room_id: currentRoomId });
+    if (result.error) throw result.error;
+    const exportState = structuredClone(result.data.graph_state || {});
+    exportState.expressions = { list: toDesmosExpressions(managerItems) };
+    await navigator.clipboard.writeText('Calc.setState(' + JSON.stringify(exportState) + ');');
+    window.open('https://www.desmos.com/calculator', '_blank', 'noopener');
     showToast('Graph state copied. Open Desmos Console and paste the code.');
   } catch (error) {
-    console.error(error);
-    showToast(`Export failed: ${error.message}`);
+    showToast('Export failed: ' + error.message);
   }
   elements.roomMenu.hidden = true;
 }
 
 async function deleteCurrentRoom() {
-  if (!currentRoomId) return;
-  const person = identifyCollaborator();
-  if (!person) return;
-  if (!window.confirm(`Delete ${currentRoomName || 'this room'} permanently? This cannot be undone.`)) return;
+  if (!currentRoomId || !identifyCollaborator()) return;
+  if (!window.confirm('Delete ' + (currentRoomName || 'this room') + ' permanently? This cannot be undone.')) return;
   try {
-    const { error } = await supabase.rpc('delete_collab_room', { p_room_id: currentRoomId });
-    if (error) throw error;
     const deletedId = currentRoomId;
+    const result = await supabase.rpc('delete_collab_room', { p_room_id: deletedId });
+    if (result.error) throw result.error;
     if (channel) await supabase.removeChannel(channel);
     channel = null;
     currentRoomId = null;
     if (localStorage.getItem(RECENT_ROOM_KEY) === deletedId) localStorage.removeItem(RECENT_ROOM_KEY);
     elements.roomMenu.hidden = true;
     calculator.setBlank();
-    refreshBaselines();
     returnHome();
     setConnection('offline', 'Not in a room');
     showToast('Room deleted.');
   } catch (error) {
-    console.error(error);
-    showToast(`Could not delete room: ${error.message}`);
+    showToast('Could not delete room: ' + error.message);
   }
 }
 
+async function initialise() {
+  if (!configReady) {
+    setConnection('offline', 'Configuration needed');
+    showToast('Check config.js and add your API keys.');
+    elements.footerMessage.textContent = 'Configuration required — check config.js.';
+    return;
+  }
+  supabase = createClient(config.SUPABASE_URL, config.SUPABASE_PUBLISHABLE_KEY, {
+    realtime: { params: { eventsPerSecond: 20 } }
+  });
+  try {
+    await loadDesmos();
+    initialiseCalculators();
+    elements.newRoomButton.disabled = false;
+    elements.createRoomButton.disabled = false;
+    elements.homePrimaryButton.disabled = false;
+    setConnection('offline', 'Not in a room');
+    if (roomFromUrl) {
+      if (identifyCollaborator()) await joinRoom(roomFromUrl);
+      else history.replaceState({}, '', location.pathname);
+    }
+  } catch (error) {
+    console.error(error);
+    showToast(error.message || 'Initialisation failed.');
+    setConnection('offline', 'Setup error');
+  }
+}
 
-elements.createRoomButton.addEventListener('click', () => { if (identifyCollaborator()) void createRoom(); });
+elements.createRoomButton.addEventListener('click', () => {
+  if (identifyCollaborator()) void createRoom();
+});
 elements.homePrimaryButton.addEventListener('click', handleHomePrimary);
 elements.manageRoomsButton.addEventListener('click', showRoomManager);
 elements.managerBackButton.addEventListener('click', returnHome);
-elements.roomMenuButton.addEventListener('click', () => { elements.roomMenu.hidden = !elements.roomMenu.hidden; elements.roomMenuButton.setAttribute('aria-expanded', String(!elements.roomMenu.hidden)); });
+elements.roomMenuButton.addEventListener('click', () => {
+  elements.roomMenu.hidden = !elements.roomMenu.hidden;
+  elements.roomMenuButton.setAttribute('aria-expanded', String(!elements.roomMenu.hidden));
+});
 elements.renameRoomMenuButton.addEventListener('click', async () => {
-  if (!currentRoomId) return;
-  const person = identifyCollaborator();
-  if (!person) return;
+  if (!currentRoomId || !identifyCollaborator()) return;
   const nextName = window.prompt('Enter a new room name:', currentRoomName || 'Untitled room');
   if (nextName !== null) await renameRoom(currentRoomId, nextName);
   elements.roomMenu.hidden = true;
@@ -981,6 +1260,33 @@ elements.exportDesmosButton.addEventListener('click', exportToDesmos);
 elements.deleteRoomButton.addEventListener('click', deleteCurrentRoom);
 elements.newRoomButton.addEventListener('click', createNewRoom);
 elements.shareButton.addEventListener('click', shareRoom);
+
+elements.addExpressionButton.addEventListener('click', () => void openEditor(null, 'expression'));
+elements.addNoteButton.addEventListener('click', () => void openEditor(null, 'note'));
+elements.addTableButton.addEventListener('click', () => void openEditor(null, 'table'));
+elements.addFolderButton.addEventListener('click', () => void openEditor(null, 'folder'));
+elements.addSliderButton.addEventListener('click', () => void openEditor(null, 'slider'));
+elements.editorBackButton.addEventListener('click', () => void closeEditor());
+elements.editorCancelButton.addEventListener('click', () => void closeEditor());
+elements.editorSaveButton.addEventListener('click', saveEditor);
+elements.editorDeleteButton.addEventListener('click', async () => {
+  if (!currentEditor || !window.confirm('Delete this item?')) return;
+  const id = currentEditor.id;
+  try {
+    await callRpc('collab_manager_delete_item', { p_room_id: currentRoomId, p_item_id: id, p_client_id: clientId });
+    stopEditorHeartbeat();
+    currentEditor = null;
+    elements.editorScreen.hidden = true;
+    elements.editorScreen.classList.remove('visible');
+    elements.workspaceMain.hidden = false;
+    await releaseItemLock(id);
+    await loadManagerData({ silent: true });
+    await channel?.send({ type: 'broadcast', event: 'manager_changed', payload: { itemId: id, deleted: true } });
+    showToast('Item deleted.');
+  } catch (error) {
+    showToast(error.message || 'Could not delete this item.');
+  }
+});
 
 setHomePrimaryLabel();
 initialise();

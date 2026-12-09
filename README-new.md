@@ -1,51 +1,37 @@
 # Collaborative Desmos
 
-A lightweight real-time collaboration layer around the official Desmos Graphing Calculator API. Multiple people can open the same room URL and collaboratively add, edit, and delete Desmos expressions.
+A small real-time collaborative graph workspace. Desmos is used only to render the saved graph; collaborators manage all content through the custom Expression Manager.
 
-## What this MVP includes
+## Current architecture
 
-- The full native Desmos Graphing Calculator interface.
-- Create a room and invite others with a URL.
-- Real-time expression-level upsert/delete synchronization.
-- Room persistence in Supabase PostgreSQL.
-- Supabase Realtime Broadcast for low-latency updates.
-- Online-user presence and display names.
-- Viewport pan/zoom broadcast and persistence.
-- A revision counter and recovery snapshot when an event gap is detected.
+- **Read-only Graph Preview:** Desmos displays the room graph. The expression list, keypad, settings menu, tracing, image feature, and expression interactions are disabled. Pan and zoom remain available locally in each browser.
+- **Expression Manager:** a file-explorer style interface with a folder tree on the left and selected-folder contents on the right.
+- **Supported item types:** Expression, Note, Table, Folder, and Slider.
+- **Dedicated item editor:** opens as a separate screen. Editing fields and style controls are on the left; the right panel previews the complete saved graph plus the unsaved draft.
+- **Draft behavior:** Expression, Note, Table, and Folder changes are committed only when Save is pressed. Cancel discards the draft.
+- **Slider behavior:** a slider acquires its own item lock while being adjusted; each value change is saved and broadcast automatically, without a Save button.
+- **Concurrency:** edits acquire a per-item database lock with a renewable 90-second lease. This prevents collaborators from editing the same item simultaneously while allowing edits to different items.
+- **Persistence:** manager items are stored in normalized PostgreSQL rows. Existing room graph settings remain in the legacy room record.
+- **Realtime:** Supabase Realtime Broadcast announces item and lock changes; each client reloads the canonical manager rows.
+- **Images:** image creation/upload is not supported by the new manager. Legacy image expressions are intentionally not migrated into the manager.
 
-## Important limitations
+## Important: database migration before deploying the new app
 
-This is an MVP, not a complete Google Docs clone. Concurrent edits to **different** expressions are handled independently. If two people edit the **same** expression at almost exactly the same time, the last database operation wins. Desmos expression-list reordering and live synchronization of every advanced item (for example, some image/folder-specific operations) may need additional work and testing. The Desmos API's complete serialized state is stored for reloads; the live collaboration path currently focuses on expression changes and viewport movement.
+The custom manager requires new Supabase tables and RPC functions. **Run the migration before deploying this application build**, otherwise room loading and editing will fail.
 
-Anyone who has a room URL can edit that room. Treat the UUID in the URL as a bearer invitation token. Do not put confidential work in a public room. For a classroom or production deployment, add Supabase Auth, room membership, role checks, rate limits, and an expiry/deletion policy.
+1. Open the Supabase project used by `config.js`.
+2. Open **SQL Editor** and create a new query.
+3. Copy and run the complete file:
+   `supabase/migrations/20261209_custom_expression_manager.sql`
+4. Confirm it completes successfully. It adds the manager tables, item-lock table, and RPC functions; adds a manager revision column; and copies supported legacy Desmos expressions into manager rows.
+5. Existing rooms and graph settings are retained. The migration is repeatable for already-migrated items. Legacy image expressions are omitted from the manager data.
+6. Only after the migration succeeds should the app changes be merged into `main` and deployed.
 
-## 1. Get your API keys
+The migration assumes the existing `public.collab_desmos_rooms` table is present. It does not replace the existing room creation, room listing, rename, deletion, or invitation functions.
 
-### Desmos
+## API keys
 
-1. Visit <https://www.desmos.com/my-api>.
-2. Request an API key.
-3. Use the key in `config.js`.
-
-The Desmos Graphing Calculator API script is loaded from the official v1.13 endpoint. The API key is visible to users of the website, as intended for a browser-embedded API. Follow Desmos' API terms and usage requirements.
-
-### Supabase
-
-1. Create a project at <https://supabase.com>.
-2. Open **Project Settings → API** (or the project's Connect dialog).
-3. Copy the Project URL.
-4. Copy the **publishable key** (`sb_publishable_...`) or the legacy `anon` key.
-5. Never use the Supabase `secret` or `service_role` key in browser code.
-
-## 2. Configure the app
-
-Edit the included `config.js` file. If it is missing, copy the example first:
-
-```bash
-cp config.example.js config.js
-```
-
-Enter your keys in `config.js`:
+The browser requires a Desmos API key and Supabase publishable key in `config.js`:
 
 ```js
 export const config = {
@@ -55,92 +41,39 @@ export const config = {
 };
 ```
 
-The Desmos API key and Supabase publishable key are designed to be used in browser code, so they are visible to visitors. Never put a Supabase secret/service-role key or any other server secret in `config.js`.
+These are browser-visible public credentials. Never place a Supabase secret or service-role key in frontend files.
 
-## 3. Create the database
+## Local development and build
 
-1. In Supabase, open **SQL Editor**.
-2. Create a new query.
-3. Paste all contents of `supabase.sql`.
-4. Run it.
-
-The SQL creates the `collab_desmos_rooms` table and four RPC functions. The table itself is not directly accessible to anonymous browser clients; the app uses the restricted RPC functions. Supabase Realtime channels are public and keyed by the unguessable room UUID.
-
-No service-role key is needed.
-
-## 4. Run locally
-
-Install Node.js 20 or newer, then:
+Requires Node.js 20 or newer.
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
-Open the local URL printed by Vite, usually <http://localhost:5173>.
-
-Click **Create a room**, then use **Share room** to copy the invitation link. Open the link in another browser or device to test synchronization.
-
-## 5. Build and deploy
+Build the static site:
 
 ```bash
 npm run build
 ```
 
-The production site is generated in `dist/`.
+GitHub Pages deploys from `main` using the existing deploy workflow. The feature branch has a separate build-only workflow; it does not deploy to the live site.
 
-For Vercel:
+## Suggested test checklist
 
-1. Put this project in a Git repository (do not commit private keys).
-2. Import the repository into Vercel.
-3. Set the build command to `npm run build`.
-4. Set the output directory to `dist`.
-5. Make sure the configured `config.js` file is included in the deployment. It contains only browser-visible public keys, not a Supabase secret key.
+- Open the same room in three separate browsers.
+- Confirm the top graph has no expression list, keypad, settings, or image controls, and still supports local pan/zoom.
+- Create a Folder and add nested Expressions, Notes, Tables, and Sliders.
+- Open an Expression editor and verify the full graph plus the unsaved draft appears in Preview.
+- Edit Color, Line Thickness, Line Transparency, and Solid/Dashed/Dotted style; confirm the graph only changes after Save.
+- Cancel an edit and confirm the graph and database remain unchanged.
+- Open the same item from a second browser while it is locked; confirm that browser cannot edit it.
+- Edit different items from different browsers; confirm both changes persist.
+- Move a Slider and confirm its value is synchronized without pressing Save.
+- Refresh all browsers and confirm the manager and graph reload.
+- Check that legacy folders, tables, notes, labels, and styles still render after migration.
 
-A simple static deployment works because the browser talks directly to Desmos and Supabase.
+## Security note
 
-## 6. Manual test checklist
-
-- [ ] Create a room in browser A.
-- [ ] Open the copied room URL in browser B.
-- [ ] Add `y=x^2` in browser A; confirm it appears in B.
-- [ ] Add `y=2x+1` in browser B; confirm it appears in A.
-- [ ] Edit an existing expression in either browser.
-- [ ] Delete an expression and confirm the deletion is shared.
-- [ ] Pan or zoom in one browser and confirm the other follows.
-- [ ] Refresh both browsers and confirm the graph is restored.
-- [ ] Open two different room URLs and confirm changes remain isolated.
-- [ ] Temporarily disconnect a browser, reconnect it, and verify it catches up.
-
-## Troubleshooting
-
-- **Desmos does not load:** check the API key, API access approval, browser console, and internet connection.
-- **Supabase RPC error:** make sure `supabase.sql` ran successfully in the same project as the URL/key in `config.js`.
-- **Realtime won't connect:** check the Supabase project status and browser console. Broadcast channels are public in this MVP.
-- **Invalid room:** check that the full room URL, including `?room=...`, was copied.
-
-## Main files
-
-- `index.html` — application shell.
-- `src/app.js` — Desmos integration, room management, sync and presence.
-- `src/style.css` — responsive visual design.
-- `supabase.sql` — schema, RPCs and permissions.
-- `config.example.js` — public browser configuration template.
-
-## Team PINs and room management (current build)
-
-The team identities and convenience PINs are configured in the standalone `collaborators.js` file:
-
-- Brad — `1`
-- Lucas — `2`
-- Ray — `3`
-
-To change them, edit `collaborators.js`. Do not put real account passwords here.
-
-**Security notice:** these PINs are shipped to the browser and can be read from the website source or developer tools. The PIN prompt only identifies a teammate and discourages casual access; it is not authentication or authorization. The current public Supabase RPC endpoints also do not enforce these PINs. Anyone who can reach the Supabase project and its public client configuration may be able to call the RPCs directly. Do not store sensitive graphs or rely on this as a secure access-control system.
-
-### Room manager database update
-
-Run the complete `supabase.sql` script in Supabase SQL Editor. It adds room listing/deletion and stores the last editor name and timestamp per expression. Existing rooms are preserved. If you have an older version of the database, the script drops the previous four-argument expression-operation RPC and replaces it with the five-argument version used by this client.
-
-The homepage remembers the most recently opened room in that browser. The room manager lists rooms from Supabase, so the list is shared across devices. Expression attribution stores only the latest editor per expression, not a full edit history.
+Team PINs are sent to the browser and are a convenience gate, not secure authentication. Room UUIDs function as invitation tokens. The existing public RPC access model is not a substitute for Supabase Auth and server-enforced room membership. Do not store confidential content in rooms without adding proper authentication and authorization.
