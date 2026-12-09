@@ -606,9 +606,11 @@ function currentDraftFromForm() {
   if (!currentEditor) return null;
   const fields = currentEditor.controls;
   const title = fields.title?.value.trim() || (currentEditor.kind[0].toUpperCase() + currentEditor.kind.slice(1));
-  let content = {};
+  // Preserve unedited legacy Desmos metadata when saving through the custom editor.
+  let content = structuredClone(currentEditor.originalContent || {});
   if (currentEditor.kind === 'expression') {
     content = {
+      ...content,
       latex: fields.latex.value.trim(),
       color: fields.color.value,
       lineWidth: Number(fields.lineWidth.value),
@@ -616,17 +618,18 @@ function currentDraftFromForm() {
       lineStyle: fields.lineStyle.value
     };
   } else if (currentEditor.kind === 'note') {
-    content = { text: fields.text.value };
+    content = { ...content, text: fields.text.value };
   } else if (currentEditor.kind === 'table') {
-    content = { columns: parseTableText(fields.table.value) };
+    content = { ...content, columns: parseTableText(fields.table.value) };
   } else if (currentEditor.kind === 'slider') {
     content = {
+      ...content,
       variable: fields.variable.value.trim(),
       value: Number(fields.value.value),
       min: Number(fields.min.value),
       max: Number(fields.max.value),
       step: Number(fields.step.value),
-      color: '#326fd1'
+      color: content.color || '#326fd1'
     };
   }
   return {
@@ -722,6 +725,7 @@ async function openEditor(itemId = null, createKind = null) {
     isNew: !existing,
     parentId: existing?.parentId ?? currentFolderId,
     sortOrder: existing?.sortOrder ?? (Math.max(0, ...directChildren(currentFolderId).map((item) => Number(item.sortOrder || 0))) + 1),
+    originalContent: structuredClone(existing?.content || {}),
     controls: null
   };
   elements.workspaceMain.hidden = true;
