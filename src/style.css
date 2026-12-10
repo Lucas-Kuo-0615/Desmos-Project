@@ -327,3 +327,21 @@ h1 span { color: #3976d7; }
   .restriction-column-labels, .restriction-entry { grid-template-columns: minmax(48px, .7fr) minmax(62px, .8fr) minmax(70px, 1.2fr) 28px; gap: 5px; }
   .restriction-entry .editor-control { padding: 6px 5px; font-size: 10px; }
 }
+
+
+/* Expression presets, rendered LaTeX, and missing-slider guidance */
+.expression-editor-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.expression-presets-select { width: min(235px, 58%); min-height: 30px; padding: 5px 8px; color: #566780; font-size: 9px; }
+.latex-preview-panel { display: flex; flex-direction: column; gap: 7px; margin-top: 1px; padding: 10px 11px; border: 1px solid #e8edf4; border-radius: 9px; background: #f8fafd; }
+.latex-preview-heading { color: #8a97aa; font-size: 8px; font-weight: 800; letter-spacing: .9px; }
+.latex-preview-content { min-height: 40px; display: flex; align-items: center; justify-content: center; overflow-x: auto; padding: 9px 4px; color: #35445b; font-size: 17px; }
+.latex-preview-content .katex-display { margin: 0; }
+.latex-preview-content.is-fallback { justify-content: flex-start; color: #77859a; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; white-space: pre-wrap; }
+.missing-parameter-note { margin: 0; padding: 8px 10px; border: 1px solid #f0dfb8; border-radius: 8px; background: #fffaf0; color: #936a25; font-size: 9px; line-height: 1.55; }
+.missing-parameter-note[hidden] { display: none; }
+.manager-item-type-block { min-width: 0; display: flex; align-items: center; gap: 6px; }
+.missing-sliders-warning { display: inline-flex; flex: 0 0 auto; width: 18px; height: 18px; align-items: center; justify-content: center; border: 1px solid #f0dfb8; border-radius: 50%; background: #fff8e8; color: #b17a1c; font-size: 11px; font-weight: 850; cursor: help; }
+@media (max-width: 650px) {
+  .expression-presets-select { width: 54%; min-width: 135px; }
+  .latex-preview-content { min-height: 36px; font-size: 15px; }
+}
