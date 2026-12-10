@@ -731,9 +731,11 @@ function renderItemList() {
         const warning = document.createElement('span');
         warning.className = 'missing-sliders-warning';
         warning.textContent = '⚠';
-        warning.title = 'Create ' + missing.join(', ') + ' slider' + (missing.length === 1 ? '' : 's') + ' manually to display this expression.';
+        const warningText = '⚠ Missing slider(s): ' + missing.join(', ') + '. Create these manually in the Manager to display this expression.';
+        warning.dataset.tooltip = warningText;
         warning.setAttribute('role', 'img');
-        warning.setAttribute('aria-label', warning.title);
+        warning.setAttribute('tabindex', '0');
+        warning.setAttribute('aria-label', warningText);
         typeBlock.appendChild(warning);
       }
     }
@@ -2002,13 +2004,16 @@ function returnHome() {
 async function exportToDesmos() {
   if (!currentRoomId || !calculator) return;
   try {
-    // Desmos Graph State is an opaque, internal format. Do not construct it
-    // from the public setExpression() payloads or the database's normalized
-    // manager rows. Export the exact state produced by the live calculator.
-    const exportState = calculator.getState();
+    // Start from a private copy of Desmos' own state. Keep the live room's
+    // folder expansion choices unchanged, but collapse every folder in the
+    // exported copy so Desmos opens with a tidy, folded expression list.
+    const exportState = structuredClone(calculator.getState());
     if (!exportState || !exportState.expressions || !Array.isArray(exportState.expressions.list)) {
       throw new Error('The Desmos calculator has not finished loading its graph state. Please wait for the graph to finish rendering, then try again.');
     }
+    exportState.expressions.list.forEach((expression) => {
+      if (expression?.type === 'folder') expression.collapsed = true;
+    });
 
     const exportCode = 'Calc.setState(' + JSON.stringify(exportState) + ');';
     await navigator.clipboard.writeText(exportCode);
