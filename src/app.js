@@ -239,7 +239,10 @@ function expressionLatexWithDomain(latex, domain = {}, range = {}) {
   else if (yMax) conditions.push('y \\le ' + yMax);
 
   if (!conditions.length) return expression;
-  return expression + ' \\left\\{' + conditions.join(' \\land ') + '\\right\\}';
+  // Desmos restriction conjunction uses the literal operator "and".
+  // Do not use the LaTeX symbol \\land here: Desmos does not parse it as
+  // the restriction-list conjunction for implicit equations.
+  return expression + ' \\left\\{' + conditions.join(' and ') + '\\right\\}';
 }
 
 function toDesmosExpressions(items, overrideItem = null) {
