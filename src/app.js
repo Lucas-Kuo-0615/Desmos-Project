@@ -219,25 +219,43 @@ function normalizeDesmosExpressionState(expression) {
   return normalized;
 }
 
-function expressionLatexWithDomain(latex, domain = {}, range = {}) {
+function restrictionsFromContent(content = {}) {
+  if (Array.isArray(content.restrictions)) {
+    return content.restrictions.map((rule, index) => ({
+      variable: rule?.variable === 'y' ? 'y' : 'x',
+      operator: ['>', '>=', '<', '<='].includes(rule?.operator) ? rule.operator : '>=',
+      value: rule?.value === null || rule?.value === undefined ? '' : String(rule.value),
+      join: index === 0 ? 'and' : (rule?.join === 'or' ? 'or' : 'and')
+    }));
+  }
+
+  // Backward compatibility: convert saved Domain / Range fields into
+  // equivalent individual restrictions when an older item is opened.
+  const legacy = [];
+  const domain = content.domain || {};
+  const range = content.range || {};
+  if (String(domain.min ?? '').trim()) legacy.push({ variable: 'x', operator: '>=', value: String(domain.min), join: 'and' });
+  if (String(domain.max ?? '').trim()) legacy.push({ variable: 'x', operator: '<=', value: String(domain.max), join: 'and' });
+  if (String(range.min ?? '').trim()) legacy.push({ variable: 'y', operator: '>=', value: String(range.min), join: 'and' });
+  if (String(range.max ?? '').trim()) legacy.push({ variable: 'y', operator: '<=', value: String(range.max), join: 'and' });
+  return legacy;
+}
+
+function expressionLatexWithRestrictions(latex, restrictions = []) {
   const expression = String(latex ?? '').trim();
-  const conditions = [];
+  const validRules = restrictions.filter((rule) =>
+    rule && ['x', 'y'].includes(rule.variable) &&
+    ['>', '>=', '<', '<='].includes(rule.operator) &&
+    String(rule.value ?? '').trim() !== ''
+  );
+  if (!validRules.length) return expression;
 
-  // Desmos documents combining individual inequalities with the word "and".
-  // Keep each bound as its own comparison instead of combining chained
-  // inequalities (e.g. -2 <= x <= 2) inside a larger conjunction.
-  const xMin = String(domain.min ?? '').trim();
-  const xMax = String(domain.max ?? '').trim();
-  if (xMin) conditions.push('x \\ge ' + xMin);
-  if (xMax) conditions.push('x \\le ' + xMax);
-
-  const yMin = String(range.min ?? '').trim();
-  const yMax = String(range.max ?? '').trim();
-  if (yMin) conditions.push('y \\ge ' + yMin);
-  if (yMax) conditions.push('y \\le ' + yMax);
-
-  if (!conditions.length) return expression;
-  return expression + ' \\left\\{' + conditions.join(' and ') + '\\right\\}';
+  const operatorLatex = { '>': '>', '>=': '\\ge', '<': '<', '<=': '\\le' };
+  const conditions = validRules.map((rule, index) => {
+    const join = index === 0 ? '' : (rule.join === 'or' ? '\\operatorname{or}' : '\\operatorname{and}');
+    return join + rule.variable + operatorLatex[rule.operator] + String(rule.value).trim();
+  });
+  return expression + ' \\left\\{' + conditions.join('') + '\\right\\}';
 }
 
 function toDesmosExpressions(items, overrideItem = null) {
@@ -345,7 +363,7 @@ function toDesmosExpressions(items, overrideItem = null) {
         ...raw,
         id: item.id,
         type: 'expression',
-        latex: expressionLatexWithDomain(content.latex ?? raw.latex ?? '', content.domain || {}, content.range || {}),
+        latex: expressionLatexWithRestrictions(content.latex ?? raw.latex ?? '', restrictionsFromContent(content)),
         color: content.color || raw.color || '#326fd1',
         lineWidth: Number(content.lineWidth ?? raw.lineWidth ?? 2.5),
         lineOpacity: Number(content.lineOpacity ?? raw.lineOpacity ?? 0.9),
@@ -994,17 +1012,11 @@ function currentDraftFromForm() {
   // Preserve unedited legacy Desmos metadata when saving through the custom editor.
   let content = structuredClone(currentEditor.originalContent || {});
   if (currentEditor.kind === 'expression') {
+    const { domain: legacyDomain, range: legacyRange, ...preservedContent } = content;
     content = {
-      ...content,
+      ...preservedContent,
       latex: fields.latex.value.trim(),
-      domain: {
-        min: fields.domainMin.value.trim(),
-        max: fields.domainMax.value.trim()
-      },
-      range: {
-        min: fields.rangeMin.value.trim(),
-        max: fields.rangeMax.value.trim()
-      },
+      restrictions: fields.getRestrictions(),
       color: fields.color.value,
       lineWidth: Number(fields.lineWidth.value),
       lineOpacity: 1 - Math.max(0, Math.min(100, Number(fields.lineOpacity.value))) / 100,
@@ -1066,58 +1078,149 @@ function buildEditorFields(item, kind) {
   if (kind === 'expression') {
     addTextArea('latex', content.latex || 'y=x^2', 'Expression (LaTeX)');
 
-    function createAxisRangeSection(key, headingText, axisLabel, rangeValue, hintText) {
-      const section = document.createElement('div');
-      section.className = 'domain-settings';
-      const heading = document.createElement('div');
-      heading.className = 'domain-settings-heading';
-      const title = document.createElement('strong');
-      title.textContent = headingText;
-      const defaultLabel = document.createElement('span');
-      defaultLabel.className = 'domain-default-label';
-      defaultLabel.textContent = 'ℝ · All real numbers';
-      heading.append(title, defaultLabel);
+    const restrictionSection = document.createElement('section');
+    restrictionSection.className = 'restriction-settings';
 
-      const hint = document.createElement('p');
-      hint.className = 'domain-settings-hint';
-      hint.textContent = hintText;
+    const restrictionHeading = document.createElement('div');
+    restrictionHeading.className = 'restriction-heading';
+    const restrictionTitle = document.createElement('strong');
+    restrictionTitle.textContent = 'Restrictions';
+    const addRestrictionButton = document.createElement('button');
+    addRestrictionButton.type = 'button';
+    addRestrictionButton.className = 'button button-quiet restriction-add-button';
+    addRestrictionButton.textContent = '+ Add restriction';
+    restrictionHeading.append(restrictionTitle, addRestrictionButton);
 
-      const minInput = createControl('input', {
-        type: 'text',
-        value: rangeValue?.min || '',
-        placeholder: 'e.g. 0'
-      });
-      const maxInput = createControl('input', {
-        type: 'text',
-        value: rangeValue?.max || '',
-        placeholder: 'e.g. 5'
-      });
-      controls[key + 'Min'] = minInput;
-      controls[key + 'Max'] = maxInput;
+    const restrictionHint = document.createElement('p');
+    restrictionHint.className = 'restriction-hint';
+    restrictionHint.textContent = 'Add conditions using x or y, choose a comparison, and connect conditions with AND / OR. Leave the list empty for no restrictions.';
 
-      section.append(
-        heading,
-        hint,
-        fieldLabel('Lower ' + axisLabel + ' bound (−∞ if empty)', minInput),
-        fieldLabel('Upper ' + axisLabel + ' bound (+∞ if empty)', maxInput)
-      );
-      elements.editorFields.appendChild(section);
+    const restrictionList = document.createElement('div');
+    restrictionList.className = 'restriction-list';
+    controls.restrictionList = restrictionList;
+
+    function readRestrictionRows() {
+      return Array.from(restrictionList.querySelectorAll('.restriction-entry')).map((entry, index) => ({
+        variable: entry.querySelector('[data-role="variable"]').value,
+        operator: entry.querySelector('[data-role="operator"]').value,
+        value: entry.querySelector('[data-role="value"]').value.trim(),
+        join: index === 0 ? 'and' : (entry.querySelector('[data-role="join"]')?.value || 'and')
+      }));
     }
 
-    createAxisRangeSection(
-      'domain',
-      'Domain (x)',
-      'x',
-      content.domain || {},
-      'Leave both bounds empty for ℝ. This controls the allowed x-values.'
-    );
-    createAxisRangeSection(
-      'range',
-      'Range (y)',
-      'y',
-      content.range || {},
-      'Leave both bounds empty for ℝ. This controls the allowed y-values, including implicit curves and vertical lines.'
-    );
+    function makeRestrictionSelect(role, choices, selectedValue, label) {
+      const select = document.createElement('select');
+      select.className = 'editor-control';
+      select.dataset.role = role;
+      select.setAttribute('aria-label', label);
+      choices.forEach(([value, text]) => {
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = text;
+        select.appendChild(option);
+      });
+      select.value = selectedValue;
+      return select;
+    }
+
+    function renderRestrictionRows(rules) {
+      restrictionList.replaceChildren();
+      if (!rules.length) {
+        const empty = document.createElement('p');
+        empty.className = 'restriction-empty';
+        empty.textContent = 'No restrictions added.';
+        restrictionList.appendChild(empty);
+        return;
+      }
+
+      rules.forEach((rule, index) => {
+        if (index > 0) {
+          const joinRow = document.createElement('div');
+          joinRow.className = 'restriction-join-row';
+          const joinLabel = document.createElement('span');
+          joinLabel.textContent = 'Combine with previous';
+          const joinSelect = makeRestrictionSelect(
+            'join',
+            [['and', 'AND'], ['or', 'OR']],
+            rule.join || 'and',
+            'Combine with previous restriction'
+          );
+          joinSelect.classList.add('restriction-join-control');
+          joinRow.append(joinLabel, joinSelect);
+          restrictionList.appendChild(joinRow);
+        }
+
+        const entry = document.createElement('div');
+        entry.className = 'restriction-entry';
+
+        const variableSelect = makeRestrictionSelect(
+          'variable',
+          [['x', 'x'], ['y', 'y']],
+          rule.variable || 'x',
+          'Restriction variable'
+        );
+        const operatorSelect = makeRestrictionSelect(
+          'operator',
+          [['>', '>'], ['>=', '≥'], ['<', '<'], ['<=', '≤']],
+          rule.operator || '>=',
+          'Comparison operator'
+        );
+        const valueInput = createControl('input', {
+          type: 'number',
+          step: 'any',
+          value: rule.value ?? '',
+          placeholder: 'Number'
+        });
+        valueInput.dataset.role = 'value';
+        valueInput.setAttribute('aria-label', 'Restriction value');
+
+        const removeButton = document.createElement('button');
+        removeButton.type = 'button';
+        removeButton.className = 'restriction-remove-button';
+        removeButton.dataset.action = 'remove-restriction';
+        removeButton.setAttribute('aria-label', 'Remove restriction');
+        removeButton.title = 'Remove restriction';
+        removeButton.textContent = '×';
+
+        entry.append(variableSelect, operatorSelect, valueInput, removeButton);
+        restrictionList.appendChild(entry);
+      });
+    }
+
+    renderRestrictionRows(restrictionsFromContent(content));
+    controls.getRestrictions = () => readRestrictionRows().filter((rule) => rule.value !== '');
+
+    addRestrictionButton.addEventListener('click', () => {
+      const rules = readRestrictionRows();
+      rules.push({ variable: 'x', operator: '>=', value: '', join: 'and' });
+      renderRestrictionRows(rules);
+      updateEditorPreview();
+    });
+
+    restrictionList.addEventListener('click', (event) => {
+      const removeButton = event.target.closest('[data-action="remove-restriction"]');
+      if (!removeButton) return;
+      const entry = removeButton.closest('.restriction-entry');
+      const rows = Array.from(restrictionList.querySelectorAll('.restriction-entry'));
+      const index = rows.indexOf(entry);
+      const rules = readRestrictionRows();
+      if (index >= 0) rules.splice(index, 1);
+      renderRestrictionRows(rules);
+      updateEditorPreview();
+    });
+    restrictionList.addEventListener('input', updateEditorPreview);
+    restrictionList.addEventListener('change', updateEditorPreview);
+
+    const restrictionColumns = document.createElement('div');
+    restrictionColumns.className = 'restriction-column-labels';
+    ['Variable', 'Operator', 'Value', ''].forEach((text) => {
+      const label = document.createElement('span');
+      label.textContent = text;
+      restrictionColumns.appendChild(label);
+    });
+
+    restrictionSection.append(restrictionHeading, restrictionHint, restrictionColumns, restrictionList);
+    elements.editorFields.appendChild(restrictionSection);
 
     addInput('color', 'color', content.color || '#326fd1', 'Color');
     addInput('lineWidth', 'number', String(content.lineWidth ?? 2.5), 'Line Thickness', { min: '0.5', max: '12', step: '0.25' });
@@ -1213,20 +1316,18 @@ async function saveEditor() {
     if (draft.kind === 'expression' && !draft.content.latex) throw new Error('Expression cannot be empty.');
     if (draft.kind === 'expression' && !(draft.content.lineWidth > 0)) throw new Error('Line thickness must be greater than zero.');
     if (draft.kind === 'expression') {
-      for (const [label, bounds] of [
-        ['X-domain', draft.content.domain || {}],
-        ['Y-range', draft.content.range || {}]
-      ]) {
-        const { min = '', max = '' } = bounds;
-        if (/[{}]/.test(min) || /[{}]/.test(max)) {
-          throw new Error(label + ' bounds must not contain curly braces.');
+      for (const [index, rule] of (draft.content.restrictions || []).entries()) {
+        if (!['x', 'y'].includes(rule.variable)) {
+          throw new Error('Restriction ' + (index + 1) + ': choose x or y.');
         }
-        const numericMin = min === '' ? null : Number(min);
-        const numericMax = max === '' ? null : Number(max);
-        if (numericMin !== null && numericMax !== null &&
-            Number.isFinite(numericMin) && Number.isFinite(numericMax) &&
-            numericMin >= numericMax) {
-          throw new Error(label + ' lower bound must be less than its upper bound.');
+        if (!['>', '>=', '<', '<='].includes(rule.operator)) {
+          throw new Error('Restriction ' + (index + 1) + ': choose a valid comparison operator.');
+        }
+        if (rule.value === '' || !Number.isFinite(Number(rule.value))) {
+          throw new Error('Restriction ' + (index + 1) + ': enter a valid number.');
+        }
+        if (!['and', 'or'].includes(rule.join)) {
+          throw new Error('Restriction ' + (index + 1) + ': choose AND or OR.');
         }
       }
     }
