@@ -249,9 +249,9 @@ const DESMOS_RESERVED_SYMBOLS = new Set(['x', 'y', 'e', 'i', 'pi', 'theta', 'tau
 
 function assignmentSymbolFromLatex(latex) {
   const match = String(latex ?? '').trim().match(
-    /^\\s*(?:\\([A-Za-z]+)|([A-Za-z]))(?:_\\{?([A-Za-z0-9]+)\\}?)?(?:\\s*\\([^=]*\\))?\\s*=/
+    /^([A-Za-z])(?:_\{?[A-Za-z0-9]+\}?)?(?:\s*\([^=]*\))?\s*=/
   );
-  return match?.[1] || match?.[2] || null;
+  return match?.[1] || null;
 }
 
 function collectDefinedSliderSymbols(items = []) {
@@ -276,13 +276,15 @@ function missingSliderVariables(latex, items = managerItems) {
   const source = String(latex ?? '');
   if (!source.trim()) return [];
 
+  // Remove LaTeX command names and text operators while preserving symbols
+  // inside function arguments, fractions, and subscripts.
   const cleaned = source
-    .replace(/\\\\operatorname\\s*\\{[^{}]*\\}/g, ' ')
-    .replace(/\\\\(?:mathrm|text|mathit)\\s*\\{[^{}]*\\}/g, ' ')
-    .replace(/\\\\[A-Za-z]+/g, ' ')
-    .replace(/\\b(?:sin|cos|tan|arcsin|arccos|arctan|sinh|cosh|tanh|sqrt|log|ln|abs|min|max|floor|ceil|round|mod|gcd|lcm)\\b/gi, ' ');
+    .replace(/\\operatorname\s*\{[^{}]*\}/g, ' ')
+    .replace(/\\(?:mathrm|text|mathit)\s*\{[^{}]*\}/g, ' ')
+    .replace(/\\[A-Za-z]+/g, ' ')
+    .replace(/\b(?:sin|cos|tan|arcsin|arccos|arctan|sinh|cosh|tanh|sqrt|log|ln|abs|min|max|floor|ceil|round|mod|gcd|lcm)\b/gi, ' ');
 
-  const hasTheta = /\\\\theta\\b|\\btheta\\b/.test(source);
+  const hasTheta = /\\theta\b|\btheta\b/.test(source);
   const reserved = new Set(DESMOS_RESERVED_SYMBOLS);
   if (hasTheta) reserved.add('r');
 
