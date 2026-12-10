@@ -219,20 +219,27 @@ function normalizeDesmosExpressionState(expression) {
   return normalized;
 }
 
-function expressionLatexWithDomain(latex, domain = {}) {
+function expressionLatexWithDomain(latex, domain = {}, range = {}) {
   const expression = String(latex ?? '').trim();
-  const min = String(domain.min ?? '').trim();
-  const max = String(domain.max ?? '').trim();
-  if (!min && !max) return expression;
+  const conditions = [];
 
-  // Desmos domain restrictions are appended in braces to the expression.
-  // Empty lower/upper bounds represent -infinity/+infinity.
-  let condition = '';
-  if (min && max) condition = min + ' \\le x \\le ' + max;
-  else if (min) condition = 'x \\ge ' + min;
-  else condition = 'x \\le ' + max;
+  // X-domain restriction.
+  const xMin = String(domain.min ?? '').trim();
+  const xMax = String(domain.max ?? '').trim();
+  if (xMin && xMax) conditions.push(xMin + ' \\le x \\le ' + xMax);
+  else if (xMin) conditions.push('x \\ge ' + xMin);
+  else if (xMax) conditions.push('x \\le ' + xMax);
 
-  return expression + ' \\left\\{' + condition + '\\right\\}';
+  // Y-range restriction. This works for implicit relations and vertical lines
+  // as well as ordinary functions, e.g. |x|+|y|=3 or x=5.
+  const yMin = String(range.min ?? '').trim();
+  const yMax = String(range.max ?? '').trim();
+  if (yMin && yMax) conditions.push(yMin + ' \\le y \\le ' + yMax);
+  else if (yMin) conditions.push('y \\ge ' + yMin);
+  else if (yMax) conditions.push('y \\le ' + yMax);
+
+  if (!conditions.length) return expression;
+  return expression + ' \\left\\{' + conditions.join(' \\land ') + '\\right\\}';
 }
 
 function toDesmosExpressions(items, overrideItem = null) {
@@ -340,7 +347,7 @@ function toDesmosExpressions(items, overrideItem = null) {
         ...raw,
         id: item.id,
         type: 'expression',
-        latex: expressionLatexWithDomain(content.latex ?? raw.latex ?? '', content.domain || {}),
+        latex: expressionLatexWithDomain(content.latex ?? raw.latex ?? '', content.domain || {}, content.range || {}),
         color: content.color || raw.color || '#326fd1',
         lineWidth: Number(content.lineWidth ?? raw.lineWidth ?? 2.5),
         lineOpacity: Number(content.lineOpacity ?? raw.lineOpacity ?? 0.9),
@@ -996,6 +1003,10 @@ function currentDraftFromForm() {
         min: fields.domainMin.value.trim(),
         max: fields.domainMax.value.trim()
       },
+      range: {
+        min: fields.rangeMin.value.trim(),
+        max: fields.rangeMax.value.trim()
+      },
       color: fields.color.value,
       lineWidth: Number(fields.lineWidth.value),
       lineOpacity: 1 - Math.max(0, Math.min(100, Number(fields.lineOpacity.value))) / 100,
@@ -1057,38 +1068,58 @@ function buildEditorFields(item, kind) {
   if (kind === 'expression') {
     addTextArea('latex', content.latex || 'y=x^2', 'Expression (LaTeX)');
 
-    const domainSection = document.createElement('div');
-    domainSection.className = 'domain-settings';
-    const domainHeading = document.createElement('div');
-    domainHeading.className = 'domain-settings-heading';
-    const domainTitle = document.createElement('strong');
-    domainTitle.textContent = 'Domain (x)';
-    const domainDefault = document.createElement('span');
-    domainDefault.className = 'domain-default-label';
-    domainDefault.textContent = 'ℝ · All real numbers';
-    domainHeading.append(domainTitle, domainDefault);
-    const domainHint = document.createElement('p');
-    domainHint.className = 'domain-settings-hint';
-    domainHint.textContent = 'Leave both bounds empty for ℝ. Add a lower and/or upper bound to restrict the function.';
-    const domainMin = createControl('input', {
-      type: 'text',
-      value: content.domain?.min || '',
-      placeholder: 'e.g. 0'
-    });
-    const domainMax = createControl('input', {
-      type: 'text',
-      value: content.domain?.max || '',
-      placeholder: 'e.g. 5'
-    });
-    controls.domainMin = domainMin;
-    controls.domainMax = domainMax;
-    domainSection.append(
-      domainHeading,
-      domainHint,
-      fieldLabel('Lower bound (−∞ if empty)', domainMin),
-      fieldLabel('Upper bound (+∞ if empty)', domainMax)
+    function createAxisRangeSection(key, headingText, axisLabel, rangeValue, hintText) {
+      const section = document.createElement('div');
+      section.className = 'domain-settings';
+      const heading = document.createElement('div');
+      heading.className = 'domain-settings-heading';
+      const title = document.createElement('strong');
+      title.textContent = headingText;
+      const defaultLabel = document.createElement('span');
+      defaultLabel.className = 'domain-default-label';
+      defaultLabel.textContent = 'ℝ · All real numbers';
+      heading.append(title, defaultLabel);
+
+      const hint = document.createElement('p');
+      hint.className = 'domain-settings-hint';
+      hint.textContent = hintText;
+
+      const minInput = createControl('input', {
+        type: 'text',
+        value: rangeValue?.min || '',
+        placeholder: 'e.g. 0'
+      });
+      const maxInput = createControl('input', {
+        type: 'text',
+        value: rangeValue?.max || '',
+        placeholder: 'e.g. 5'
+      });
+      controls[key + 'Min'] = minInput;
+      controls[key + 'Max'] = maxInput;
+
+      section.append(
+        heading,
+        hint,
+        fieldLabel('Lower ' + axisLabel + ' bound (−∞ if empty)', minInput),
+        fieldLabel('Upper ' + axisLabel + ' bound (+∞ if empty)', maxInput)
+      );
+      elements.editorFields.appendChild(section);
+    }
+
+    createAxisRangeSection(
+      'domain',
+      'Domain (x)',
+      'x',
+      content.domain || {},
+      'Leave both bounds empty for ℝ. This controls the allowed x-values.'
     );
-    elements.editorFields.appendChild(domainSection);
+    createAxisRangeSection(
+      'range',
+      'Range (y)',
+      'y',
+      content.range || {},
+      'Leave both bounds empty for ℝ. This controls the allowed y-values, including implicit curves and vertical lines.'
+    );
 
     addInput('color', 'color', content.color || '#326fd1', 'Color');
     addInput('lineWidth', 'number', String(content.lineWidth ?? 2.5), 'Line Thickness', { min: '0.5', max: '12', step: '0.25' });
@@ -1184,16 +1215,21 @@ async function saveEditor() {
     if (draft.kind === 'expression' && !draft.content.latex) throw new Error('Expression cannot be empty.');
     if (draft.kind === 'expression' && !(draft.content.lineWidth > 0)) throw new Error('Line thickness must be greater than zero.');
     if (draft.kind === 'expression') {
-      const { min, max } = draft.content.domain || {};
-      if (/[{}]/.test(min || '') || /[{}]/.test(max || '')) {
-        throw new Error('Enter domain bounds without curly braces.');
-      }
-      const numericMin = min === '' ? null : Number(min);
-      const numericMax = max === '' ? null : Number(max);
-      if (numericMin !== null && numericMax !== null &&
-          Number.isFinite(numericMin) && Number.isFinite(numericMax) &&
-          numericMin >= numericMax) {
-        throw new Error('The domain lower bound must be less than the upper bound.');
+      for (const [label, bounds] of [
+        ['X-domain', draft.content.domain || {}],
+        ['Y-range', draft.content.range || {}]
+      ]) {
+        const { min = '', max = '' } = bounds;
+        if (/[{}]/.test(min) || /[{}]/.test(max)) {
+          throw new Error(label + ' bounds must not contain curly braces.');
+        }
+        const numericMin = min === '' ? null : Number(min);
+        const numericMax = max === '' ? null : Number(max);
+        if (numericMin !== null && numericMax !== null &&
+            Number.isFinite(numericMin) && Number.isFinite(numericMax) &&
+            numericMin >= numericMax) {
+          throw new Error(label + ' lower bound must be less than its upper bound.');
+        }
       }
     }
     if (draft.kind === 'slider') {
