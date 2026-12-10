@@ -639,8 +639,44 @@ function renderItemList() {
     title.textContent = item.title || 'Untitled';
     const summary = document.createElement('span');
     summary.className = 'manager-item-summary';
-    if (item.kind === 'expression') summary.textContent = item.content?.latex || '';
-    else if (item.kind === 'note') summary.textContent = String(item.content?.text || '').slice(0, 100);
+    if (item.kind === 'expression') {
+      summary.classList.add('manager-expression-summary');
+      const expressionLatex = document.createElement('span');
+      expressionLatex.className = 'manager-expression-latex';
+      expressionLatex.textContent = item.content?.latex || '';
+      summary.appendChild(expressionLatex);
+
+      const allRestrictions = restrictionsFromContent(item.content || {}).filter((rule) =>
+        ['x', 'y'].includes(rule.variable) &&
+        ['>', '>=', '<', '<='].includes(rule.operator) &&
+        String(rule.value ?? '').trim() !== ''
+      );
+      if (allRestrictions.length) {
+        const restrictionPreview = document.createElement('span');
+        restrictionPreview.className = 'manager-restriction-preview';
+        const operatorSymbols = { '>': '>', '>=': '≥', '<': '<', '<=': '≤' };
+        const fullText = allRestrictions.map((rule, index) =>
+          (index ? (rule.join === 'or' ? ' OR ' : ' AND ') : '') +
+          rule.variable + ' ' + operatorSymbols[rule.operator] + ' ' + String(rule.value).trim()
+        ).join('');
+        restrictionPreview.title = 'Restrictions: ' + fullText;
+        allRestrictions.slice(0, 2).forEach((rule, index) => {
+          const chip = document.createElement('span');
+          chip.className = 'manager-restriction-chip';
+          const connector = index === 0 ? '' : (rule.join === 'or' ? 'OR ' : 'AND ');
+          chip.textContent = connector + rule.variable + ' ' + operatorSymbols[rule.operator] + ' ' + String(rule.value).trim();
+          restrictionPreview.appendChild(chip);
+        });
+        if (allRestrictions.length > 2) {
+          const ellipsis = document.createElement('span');
+          ellipsis.className = 'manager-restriction-ellipsis';
+          ellipsis.textContent = '…';
+          ellipsis.title = (allRestrictions.length - 2) + ' more restrictions';
+          restrictionPreview.appendChild(ellipsis);
+        }
+        summary.appendChild(restrictionPreview);
+      }
+    } else if (item.kind === 'note') summary.textContent = String(item.content?.text || '').slice(0, 100);
     else if (item.kind === 'slider') summary.textContent = (item.content?.variable || 'a') + ' = ' + (item.content?.value ?? 1);
     else if (item.kind === 'table') summary.textContent = (item.content?.columns || []).length + ' columns';
     else summary.textContent = directChildren(item.id).length + ' items';
