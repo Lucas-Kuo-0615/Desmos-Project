@@ -223,25 +223,20 @@ function expressionLatexWithDomain(latex, domain = {}, range = {}) {
   const expression = String(latex ?? '').trim();
   const conditions = [];
 
-  // X-domain restriction.
+  // Desmos documents combining individual inequalities with the word "and".
+  // Keep each bound as its own comparison instead of combining chained
+  // inequalities (e.g. -2 <= x <= 2) inside a larger conjunction.
   const xMin = String(domain.min ?? '').trim();
   const xMax = String(domain.max ?? '').trim();
-  if (xMin && xMax) conditions.push(xMin + ' \\le x \\le ' + xMax);
-  else if (xMin) conditions.push('x \\ge ' + xMin);
-  else if (xMax) conditions.push('x \\le ' + xMax);
+  if (xMin) conditions.push('x \\ge ' + xMin);
+  if (xMax) conditions.push('x \\le ' + xMax);
 
-  // Y-range restriction. This works for implicit relations and vertical lines
-  // as well as ordinary functions, e.g. |x|+|y|=3 or x=5.
   const yMin = String(range.min ?? '').trim();
   const yMax = String(range.max ?? '').trim();
-  if (yMin && yMax) conditions.push(yMin + ' \\le y \\le ' + yMax);
-  else if (yMin) conditions.push('y \\ge ' + yMin);
-  else if (yMax) conditions.push('y \\le ' + yMax);
+  if (yMin) conditions.push('y \\ge ' + yMin);
+  if (yMax) conditions.push('y \\le ' + yMax);
 
   if (!conditions.length) return expression;
-  // Desmos restriction conjunction uses the literal operator "and".
-  // Do not use the LaTeX symbol \\land here: Desmos does not parse it as
-  // the restriction-list conjunction for implicit equations.
   return expression + ' \\left\\{' + conditions.join(' and ') + '\\right\\}';
 }
 
