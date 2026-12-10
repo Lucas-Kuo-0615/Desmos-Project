@@ -345,3 +345,54 @@ h1 span { color: #3976d7; }
   .expression-presets-select { width: 54%; min-width: 135px; }
   .latex-preview-content { min-height: 36px; font-size: 15px; }
 }
+
+
+/* Hover / keyboard tooltip for missing slider warnings */
+.missing-sliders-warning { position: relative; z-index: 2; outline: none; }
+.missing-sliders-warning::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  left: -7px;
+  bottom: calc(100% + 9px);
+  z-index: 60;
+  width: max-content;
+  max-width: min(310px, 72vw);
+  padding: 9px 11px;
+  border: 1px solid #e6d6b4;
+  border-radius: 8px;
+  background: #fffdf8;
+  box-shadow: 0 8px 24px #25344b20;
+  color: #725722;
+  font-size: 10px;
+  font-weight: 550;
+  line-height: 1.55;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(4px);
+  transition: opacity .14s ease, transform .14s ease, visibility .14s ease;
+}
+.missing-sliders-warning::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 3px);
+  z-index: 61;
+  border: 5px solid transparent;
+  border-top-color: #fffdf8;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity .14s ease, visibility .14s ease;
+}
+.missing-sliders-warning:hover::after,
+.missing-sliders-warning:focus-visible::after,
+.missing-sliders-warning:hover::before,
+.missing-sliders-warning:focus-visible::before {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+.missing-sliders-warning:focus-visible { box-shadow: 0 0 0 3px #d8b96d55; }
