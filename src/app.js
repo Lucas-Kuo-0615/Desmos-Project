@@ -219,6 +219,86 @@ function normalizeDesmosExpressionState(expression) {
   return normalized;
 }
 
+const EXPRESSION_PRESET_GROUPS = [
+  {
+    label: 'Functions',
+    items: [
+      { id: 'linear-slope-intercept', label: 'Slope-intercept Form of Linear Equation', latex: 'y=mx+b' },
+      { id: 'quadratic-vertex', label: 'Quadratic Function — Vertex Form', latex: 'y=a(x-h)^2+k' },
+      { id: 'sine', label: 'Sine Function', latex: 'y=a\\sin(b(x+c))+d' },
+      { id: 'cosine', label: 'Cosine Function', latex: 'y=a\\cos(b(x+c))+d' },
+      { id: 'tangent', label: 'Tangent Function', latex: 'y=a\\tan(b(x+c))+d' },
+      { id: 'exponential', label: 'Exponential Function', latex: 'y=ae^{b(x-h)}+k' },
+      { id: 'logarithmic', label: 'Logarithmic Function', latex: 'y=c\\log_{a}(b(x-h))+k' }
+    ]
+  },
+  {
+    label: 'Conic Sections',
+    items: [
+      { id: 'circle', label: 'Circle — Standard Form', latex: '(x-h)^2+(y-k)^2=r^2' },
+      { id: 'parabola-horizontal', label: 'Parabola — Horizontal Axis', latex: '(y-k)^2=4p(x-h)' },
+      { id: 'parabola-vertical', label: 'Parabola — Vertical Axis', latex: '(x-h)^2=4p(y-k)' },
+      { id: 'ellipse', label: 'Ellipse — Standard Form', latex: '\\frac{(x-h)^2}{a^2}+\\frac{(y-k)^2}{b^2}=1' },
+      { id: 'hyperbola-horizontal', label: 'Hyperbola — Horizontal Transverse Axis', latex: '\\frac{(x-h)^2}{a^2}-\\frac{(y-k)^2}{b^2}=1' },
+      { id: 'hyperbola-vertical', label: 'Hyperbola — Vertical Transverse Axis', latex: '\\frac{(y-k)^2}{a^2}-\\frac{(x-h)^2}{b^2}=1' }
+    ]
+  }
+];
+
+const DESMOS_RESERVED_SYMBOLS = new Set(['x', 'y', 'e', 'i', 'pi', 'theta', 'tau', 'infty']);
+
+function assignmentSymbolFromLatex(latex) {
+  const match = String(latex ?? '').trim().match(
+    /^\\s*(?:\\([A-Za-z]+)|([A-Za-z]))(?:_\\{?([A-Za-z0-9]+)\\}?)?(?:\\s*\\([^=]*\\))?\\s*=/
+  );
+  return match?.[1] || match?.[2] || null;
+}
+
+function collectDefinedSliderSymbols(items = []) {
+  const defined = new Set();
+  const add = (symbol) => {
+    const value = String(symbol ?? '').trim();
+    if (/^[A-Za-z]$/.test(value)) defined.add(value);
+  };
+
+  for (const item of items) {
+    const content = item?.content || {};
+    if (item?.kind === 'slider') add(content.variable);
+    for (const latex of [content.latex, content.desmos?.latex, item?.latex]) {
+      const assigned = assignmentSymbolFromLatex(latex);
+      if (assigned) add(assigned);
+    }
+  }
+  return defined;
+}
+
+function missingSliderVariables(latex, items = managerItems) {
+  const source = String(latex ?? '');
+  if (!source.trim()) return [];
+
+  const cleaned = source
+    .replace(/\\\\operatorname\\s*\\{[^{}]*\\}/g, ' ')
+    .replace(/\\\\(?:mathrm|text|mathit)\\s*\\{[^{}]*\\}/g, ' ')
+    .replace(/\\\\[A-Za-z]+/g, ' ')
+    .replace(/\\b(?:sin|cos|tan|arcsin|arccos|arctan|sinh|cosh|tanh|sqrt|log|ln|abs|min|max|floor|ceil|round|mod|gcd|lcm)\\b/gi, ' ');
+
+  const hasTheta = /\\\\theta\\b|\\btheta\\b/.test(source);
+  const reserved = new Set(DESMOS_RESERVED_SYMBOLS);
+  if (hasTheta) reserved.add('r');
+
+  const defined = collectDefinedSliderSymbols(items);
+  const candidates = new Set(cleaned.match(/[A-Za-z]/g) || []);
+  return Array.from(candidates)
+    .filter((symbol) => !reserved.has(symbol) && !defined.has(symbol))
+    .sort((a, b) => a.localeCompare(b));
+}
+
+function missingSliderVariablesForItem(item, items = managerItems) {
+  if (!item || item.kind !== 'expression') return [];
+  const content = item.content || {};
+  return missingSliderVariables(content.latex ?? content.desmos?.latex ?? '', items);
+}
+
 function restrictionsFromContent(content = {}) {
   if (Array.isArray(content.restrictions)) {
     return content.restrictions.map((rule, index) => ({
@@ -293,6 +373,12 @@ function toDesmosExpressions(items, overrideItem = null) {
 
   return ordered
     .filter((item) => item.kind !== 'legacy')
+    .filter((item) => {
+      if (item.kind !== 'expression') return true;
+      const content = item.content || {};
+      const latex = content.latex ?? content.desmos?.latex ?? '';
+      return missingSliderVariables(latex, ordered).length === 0;
+    })
     .map((item) => {
       const parent = item.parentId ? { folderId: item.parentId } : {};
       const content = item.content || {};
@@ -366,7 +452,7 @@ function toDesmosExpressions(items, overrideItem = null) {
         latex: expressionLatexWithRestrictions(content.latex ?? raw.latex ?? '', restrictionsFromContent(content)),
         color: content.color || raw.color || '#326fd1',
         lineWidth: Number(content.lineWidth ?? raw.lineWidth ?? 2.5),
-        lineOpacity: Number(content.lineOpacity ?? raw.lineOpacity ?? 0.9),
+        lineOpacity: Number(content.lineOpacity ?? raw.lineOpacity ?? 1),
         lineStyle: styles[styleName] || styleName,
         hidden: Boolean(content.hidden ?? raw.hidden ?? false),
         dragMode: window.Desmos?.DragModes?.NONE || 'NONE',
@@ -631,9 +717,24 @@ function renderItemList() {
     row.className = 'manager-item-row';
     const main = document.createElement('div');
     main.className = 'manager-item-main';
+    const typeBlock = document.createElement('div');
+    typeBlock.className = 'manager-item-type-block';
     const type = document.createElement('span');
     type.className = 'item-kind item-kind-' + item.kind;
     type.textContent = kindLabel(item.kind);
+    typeBlock.appendChild(type);
+    if (item.kind === 'expression') {
+      const missing = missingSliderVariablesForItem(item, managerItems);
+      if (missing.length) {
+        const warning = document.createElement('span');
+        warning.className = 'missing-sliders-warning';
+        warning.textContent = '⚠';
+        warning.title = 'Create ' + missing.join(', ') + ' slider' + (missing.length === 1 ? '' : 's') + ' manually to display this expression.';
+        warning.setAttribute('role', 'img');
+        warning.setAttribute('aria-label', warning.title);
+        typeBlock.appendChild(warning);
+      }
+    }
     const title = document.createElement('strong');
     title.className = 'manager-item-title';
     title.textContent = item.title || 'Untitled';
@@ -680,7 +781,7 @@ function renderItemList() {
     else if (item.kind === 'slider') summary.textContent = (item.content?.variable || 'a') + ' = ' + (item.content?.value ?? 1);
     else if (item.kind === 'table') summary.textContent = (item.content?.columns || []).length + ' columns';
     else summary.textContent = directChildren(item.id).length + ' items';
-    main.append(type, title, summary);
+    main.append(typeBlock, title, summary);
 
     const actions = document.createElement('div');
     actions.className = 'manager-item-actions';
@@ -1083,10 +1184,52 @@ function currentDraftFromForm() {
   };
 }
 
+function updateLatexPreview(draft) {
+  const target = currentEditor?.controls?.latexPreview;
+  if (!target || draft?.kind !== 'expression') return;
+  const latex = expressionLatexWithRestrictions(
+    draft.content.latex || '',
+    draft.content.restrictions || []
+  );
+  target.replaceChildren();
+  target.classList.remove('is-fallback');
+  if (!latex) {
+    target.textContent = 'Your formatted equation will appear here.';
+    return;
+  }
+  if (window.katex?.render) {
+    window.katex.render(latex, target, {
+      displayMode: true,
+      throwOnError: false,
+      strict: 'ignore',
+      macros: { '\\abs': '\\left|#1\\right|' }
+    });
+  } else {
+    target.classList.add('is-fallback');
+    target.textContent = latex;
+  }
+}
+
 function updateEditorPreview() {
   try {
     const draft = currentDraftFromForm();
-    if (draft) renderPreview(draft);
+    if (draft) {
+      if (draft.kind === 'expression') {
+        updateLatexPreview(draft);
+        const missing = missingSliderVariables(
+          draft.content.latex,
+          [...managerItems.filter((item) => item.id !== draft.id), draft]
+        );
+        const notice = currentEditor?.controls?.missingParameterNote;
+        if (notice) {
+          notice.hidden = missing.length === 0;
+          notice.textContent = missing.length
+            ? '⚠ Missing slider(s): ' + missing.join(', ') + '. Create these manually in the Manager to display this expression.'
+            : '';
+        }
+      }
+      renderPreview(draft);
+    }
   } catch (error) {
     elements.editorPreview.dataset.previewError = error.message;
   }
@@ -1112,7 +1255,67 @@ function buildEditorFields(item, kind) {
 
   const content = item?.content || {};
   if (kind === 'expression') {
-    addTextArea('latex', content.latex || 'y=x^2', 'Expression (LaTeX)');
+    const latexField = document.createElement('div');
+    latexField.className = 'editor-field expression-editor-field';
+
+    const latexHeading = document.createElement('div');
+    latexHeading.className = 'expression-editor-heading';
+    const latexLabel = document.createElement('span');
+    latexLabel.className = 'editor-field-label';
+    latexLabel.textContent = 'Expression (LaTeX)';
+
+    const presetSelect = createControl('select');
+    presetSelect.classList.add('expression-presets-select');
+    presetSelect.setAttribute('aria-label', 'Insert a function preset');
+    const presetPlaceholder = document.createElement('option');
+    presetPlaceholder.value = '';
+    presetPlaceholder.textContent = '＋ Insert preset…';
+    presetSelect.appendChild(presetPlaceholder);
+    EXPRESSION_PRESET_GROUPS.forEach((group) => {
+      const optgroup = document.createElement('optgroup');
+      optgroup.label = group.label;
+      group.items.forEach((preset) => {
+        const option = document.createElement('option');
+        option.value = preset.id;
+        option.textContent = preset.label;
+        optgroup.appendChild(option);
+      });
+      presetSelect.appendChild(optgroup);
+    });
+    latexHeading.append(latexLabel, presetSelect);
+
+    const latexInput = createControl('textarea', { rows: '4', value: content.latex || 'y=x^2' });
+    controls.latex = latexInput;
+
+    const latexPreviewPanel = document.createElement('div');
+    latexPreviewPanel.className = 'latex-preview-panel';
+    const latexPreviewHeading = document.createElement('div');
+    latexPreviewHeading.className = 'latex-preview-heading';
+    latexPreviewHeading.textContent = 'LATEX PREVIEW';
+    const latexPreview = document.createElement('div');
+    latexPreview.className = 'latex-preview-content';
+    latexPreview.textContent = 'Your formatted equation will appear here.';
+    controls.latexPreview = latexPreview;
+    latexPreviewPanel.append(latexPreviewHeading, latexPreview);
+
+    const missingNote = document.createElement('p');
+    missingNote.className = 'missing-parameter-note';
+    missingNote.hidden = true;
+    controls.missingParameterNote = missingNote;
+
+    latexField.append(latexHeading, latexInput, latexPreviewPanel, missingNote);
+    elements.editorFields.appendChild(latexField);
+
+    presetSelect.addEventListener('change', () => {
+      const selectedPreset = EXPRESSION_PRESET_GROUPS
+        .flatMap((group) => group.items)
+        .find((preset) => preset.id === presetSelect.value);
+      if (!selectedPreset) return;
+      latexInput.value = selectedPreset.latex;
+      presetSelect.value = '';
+      updateEditorPreview();
+      latexInput.focus();
+    });
 
     const restrictionSection = document.createElement('section');
     restrictionSection.className = 'restriction-settings';
@@ -1261,7 +1464,7 @@ function buildEditorFields(item, kind) {
 
     addInput('color', 'color', content.color || '#326fd1', 'Color');
     addInput('lineWidth', 'number', String(content.lineWidth ?? 2.5), 'Line Thickness', { min: '0.5', max: '12', step: '0.25' });
-    addInput('lineOpacity', 'range', String(Math.round((1 - Number(content.lineOpacity ?? 0.9)) * 100)), 'Line Transparency', { min: '0', max: '100', step: '1' });
+    addInput('lineOpacity', 'range', String(Math.round((1 - Number(content.lineOpacity ?? 1)) * 100)), 'Line Transparency', { min: '0', max: '100', step: '1' });
     const select = createControl('select');
     [['SOLID', 'Solid'], ['DASHED', 'Dashed'], ['DOTTED', 'Dotted']].forEach((option) => {
       const element = document.createElement('option');
@@ -1394,6 +1597,12 @@ async function saveEditor() {
       p_editor_name: activeCollaborator?.name || elements.displayName.value || 'Teammate'
     });
     const savedId = draft.id;
+    const missingSliders = draft.kind === 'expression'
+      ? missingSliderVariables(
+          draft.content.latex,
+          [...managerItems.filter((item) => item.id !== draft.id), draft]
+        )
+      : [];
     managerRevision = Number(result?.revision || managerRevision);
     stopEditorHeartbeat();
     currentEditor = null;
@@ -1403,7 +1612,9 @@ async function saveEditor() {
     await releaseItemLock(savedId);
     await loadManagerData({ silent: true });
     await channel?.send({ type: 'broadcast', event: 'manager_changed', payload: { itemId: savedId, revision: managerRevision } });
-    showToast('Saved and synced to the room.');
+    showToast(missingSliders.length
+      ? 'Saved. Create ' + missingSliders.join(', ') + ' slider' + (missingSliders.length === 1 ? '' : 's') + ' manually to display this expression.'
+      : 'Saved and synced to the room.');
   } catch (error) {
     console.error(error);
     elements.editorLockLabel.textContent = 'Save failed — your draft is still open';
