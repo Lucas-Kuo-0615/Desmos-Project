@@ -219,6 +219,22 @@ function normalizeDesmosExpressionState(expression) {
   return normalized;
 }
 
+function expressionLatexWithDomain(latex, domain = {}) {
+  const expression = String(latex ?? '').trim();
+  const min = String(domain.min ?? '').trim();
+  const max = String(domain.max ?? '').trim();
+  if (!min && !max) return expression;
+
+  // Desmos domain restrictions are appended in braces to the expression.
+  // Empty lower/upper bounds represent -infinity/+infinity.
+  let condition = '';
+  if (min && max) condition = min + ' \\le x \\le ' + max;
+  else if (min) condition = 'x \\ge ' + min;
+  else condition = 'x \\le ' + max;
+
+  return expression + ' \\left\\{' + condition + '\\right\\}';
+}
+
 function toDesmosExpressions(items, overrideItem = null) {
   const list = items.slice();
   if (overrideItem) {
@@ -324,7 +340,7 @@ function toDesmosExpressions(items, overrideItem = null) {
         ...raw,
         id: item.id,
         type: 'expression',
-        latex: String(content.latex ?? raw.latex ?? ''),
+        latex: expressionLatexWithDomain(content.latex ?? raw.latex ?? '', content.domain || {}),
         color: content.color || raw.color || '#326fd1',
         lineWidth: Number(content.lineWidth ?? raw.lineWidth ?? 2.5),
         lineOpacity: Number(content.lineOpacity ?? raw.lineOpacity ?? 0.9),
@@ -976,6 +992,10 @@ function currentDraftFromForm() {
     content = {
       ...content,
       latex: fields.latex.value.trim(),
+      domain: {
+        min: fields.domainMin.value.trim(),
+        max: fields.domainMax.value.trim()
+      },
       color: fields.color.value,
       lineWidth: Number(fields.lineWidth.value),
       lineOpacity: 1 - Math.max(0, Math.min(100, Number(fields.lineOpacity.value))) / 100,
@@ -1036,6 +1056,40 @@ function buildEditorFields(item, kind) {
   const content = item?.content || {};
   if (kind === 'expression') {
     addTextArea('latex', content.latex || 'y=x^2', 'Expression (LaTeX)');
+
+    const domainSection = document.createElement('div');
+    domainSection.className = 'domain-settings';
+    const domainHeading = document.createElement('div');
+    domainHeading.className = 'domain-settings-heading';
+    const domainTitle = document.createElement('strong');
+    domainTitle.textContent = 'Domain (x)';
+    const domainDefault = document.createElement('span');
+    domainDefault.className = 'domain-default-label';
+    domainDefault.textContent = 'ℝ · All real numbers';
+    domainHeading.append(domainTitle, domainDefault);
+    const domainHint = document.createElement('p');
+    domainHint.className = 'domain-settings-hint';
+    domainHint.textContent = 'Leave both bounds empty for ℝ. Add a lower and/or upper bound to restrict the function.';
+    const domainMin = createControl('input', {
+      type: 'text',
+      value: content.domain?.min || '',
+      placeholder: 'e.g. 0'
+    });
+    const domainMax = createControl('input', {
+      type: 'text',
+      value: content.domain?.max || '',
+      placeholder: 'e.g. 5'
+    });
+    controls.domainMin = domainMin;
+    controls.domainMax = domainMax;
+    domainSection.append(
+      domainHeading,
+      domainHint,
+      fieldLabel('Lower bound (−∞ if empty)', domainMin),
+      fieldLabel('Upper bound (+∞ if empty)', domainMax)
+    );
+    elements.editorFields.appendChild(domainSection);
+
     addInput('color', 'color', content.color || '#326fd1', 'Color');
     addInput('lineWidth', 'number', String(content.lineWidth ?? 2.5), 'Line Thickness', { min: '0.5', max: '12', step: '0.25' });
     addInput('lineOpacity', 'range', String(Math.round((1 - Number(content.lineOpacity ?? 0.9)) * 100)), 'Line Transparency', { min: '0', max: '100', step: '1' });
@@ -1129,6 +1183,19 @@ async function saveEditor() {
     draft = currentDraftFromForm();
     if (draft.kind === 'expression' && !draft.content.latex) throw new Error('Expression cannot be empty.');
     if (draft.kind === 'expression' && !(draft.content.lineWidth > 0)) throw new Error('Line thickness must be greater than zero.');
+    if (draft.kind === 'expression') {
+      const { min, max } = draft.content.domain || {};
+      if (/[{}]/.test(min || '') || /[{}]/.test(max || '')) {
+        throw new Error('Enter domain bounds without curly braces.');
+      }
+      const numericMin = min === '' ? null : Number(min);
+      const numericMax = max === '' ? null : Number(max);
+      if (numericMin !== null && numericMax !== null &&
+          Number.isFinite(numericMin) && Number.isFinite(numericMax) &&
+          numericMin >= numericMax) {
+        throw new Error('The domain lower bound must be less than the upper bound.');
+      }
+    }
     if (draft.kind === 'slider') {
       if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(draft.content.variable)) throw new Error('Use a variable name such as a or slider_1.');
       if (!(draft.content.max > draft.content.min)) throw new Error('Maximum must be greater than minimum.');
