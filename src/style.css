@@ -187,6 +187,11 @@ h1 span { color: #3976d7; }
 .item-kind-folder { background: #eef2f8; color: #52637e; }
 .manager-item-title { min-width: 0; overflow: hidden; color: #354258; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .manager-item-summary { min-width: 0; overflow: hidden; color: #929baa; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.manager-expression-summary { display: flex; align-items: center; gap: 9px; overflow: hidden; }
+.manager-expression-latex { min-width: 0; flex: 1 1 42%; overflow: hidden; color: #929baa; text-overflow: ellipsis; white-space: nowrap; }
+.manager-restriction-preview { min-width: 0; flex: 0 1 auto; display: inline-flex; align-items: center; gap: 5px; overflow: hidden; }
+.manager-restriction-chip { max-width: 142px; overflow: hidden; padding: 4px 6px; border: 1px solid #e5ecf6; border-radius: 5px; background: #f7f9fd; color: #62738d; font-size: 9px; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
+.manager-restriction-ellipsis { flex: 0 0 auto; color: #8d99aa; font-size: 12px; font-weight: 750; }
 .manager-item-actions { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 7px; }
 .manager-item-actions .button { height: 29px; padding: 0 9px; font-size: 9px; }
 .manager-slider { width: min(155px, 18vw); accent-color: #326fd1; cursor: pointer; }
