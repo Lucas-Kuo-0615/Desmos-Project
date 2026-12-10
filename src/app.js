@@ -1104,7 +1104,8 @@ function buildEditorFields(item, kind) {
         variable: entry.querySelector('[data-role="variable"]').value,
         operator: entry.querySelector('[data-role="operator"]').value,
         value: entry.querySelector('[data-role="value"]').value.trim(),
-        join: index === 0 ? 'and' : (entry.querySelector('[data-role="join"]')?.value || 'and')
+        // The connector is rendered in a small row immediately before this entry.
+        join: index === 0 ? 'and' : (entry.previousElementSibling?.querySelector('[data-role="join"]')?.value || 'and')
       }));
     }
 
