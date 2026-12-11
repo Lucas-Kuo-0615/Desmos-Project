@@ -400,13 +400,13 @@ h1 span { color: #3976d7; }
 
 /* Room edit history and last-editor metadata */
 .items-heading-actions { display: flex; align-items: center; gap: 7px; }
-.manager-item-last-edited {
-  display: block;
-  margin-top: 3px;
-  color: #94a0b0;
-  font-size: 9px;
+.editor-last-edited {
+  margin: 7px 0 0 !important;
+  color: #8995a6 !important;
+  font-size: 10px !important;
   line-height: 1.45;
 }
+.editor-last-edited[hidden] { display: none; }
 .history-modal[hidden] { display: none; }
 .history-modal {
   position: fixed;
