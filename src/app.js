@@ -18,6 +18,7 @@ const elements = {
   folderTree: $('folder-tree'), itemList: $('item-list'), currentFolderLabel: $('current-folder-label'),
   editorScreen: $('item-editor-screen'), editorBackButton: $('editor-back-button'),
   editorTitle: $('editor-title'), editorTypeLabel: $('editor-type-label'), editorLockLabel: $('editor-lock-label'),
+  editorLastEdited: $('editor-last-edited'),
   editorFields: $('editor-fields'), editorPreview: $('editor-preview-calculator'),
   editorSaveButton: $('editor-save-button'), editorCancelButton: $('editor-cancel-button'),
   editorDeleteButton: $('editor-delete-button'), addExpressionButton: $('add-expression-button'),
@@ -898,11 +899,7 @@ function renderItemList() {
     else if (item.kind === 'slider') summary.textContent = (item.content?.variable || 'a') + ' = ' + (item.content?.value ?? 1);
     else if (item.kind === 'table') summary.textContent = (item.content?.columns || []).length + ' columns';
     else summary.textContent = directChildren(item.id).length + ' items';
-    const lastEdited = document.createElement('span');
-    lastEdited.className = 'manager-item-last-edited';
-    lastEdited.textContent = 'Last edited by ' + (item.updatedBy || 'Unknown') +
-      (item.updatedAt ? ' · ' + formatHistoryDate(item.updatedAt) : '');
-    main.append(typeBlock, title, summary, lastEdited);
+    main.append(typeBlock, title, summary);
 
     const actions = document.createElement('div');
     actions.className = 'manager-item-actions';
@@ -1646,6 +1643,11 @@ async function openEditor(itemId = null, createKind = null) {
   elements.editorTitle.textContent = (existing ? 'Edit ' : 'New ') + kindLabel(kind).split(' ').slice(1).join(' ');
   elements.editorTypeLabel.textContent = kindLabel(kind);
   elements.editorLockLabel.textContent = 'Locked by ' + (activeCollaborator?.name || elements.displayName.value);
+  elements.editorLastEdited.hidden = !existing;
+  elements.editorLastEdited.textContent = existing
+    ? 'Last edited by ' + (existing.updatedBy || 'Unknown') +
+      (existing.updatedAt ? ' · ' + formatHistoryDate(existing.updatedAt) : '')
+    : '';
   elements.editorDeleteButton.hidden = !existing;
   elements.editorSaveButton.disabled = false;
   await ensurePreviewCalculator();
