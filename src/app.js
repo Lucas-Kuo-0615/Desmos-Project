@@ -26,7 +26,9 @@ const elements = {
   reorderItemsButton: $('reorder-items-button'), orderScreen: $('item-order-screen'),
   orderFolderLabel: $('order-folder-label'), orderList: $('order-list'),
   orderBackButton: $('order-back-button'), orderCancelButton: $('order-cancel-button'),
-  orderSaveButton: $('order-save-button')
+  orderSaveButton: $('order-save-button'),
+  historyButton: $('history-button'), historyModal: $('history-modal'),
+  historyList: $('history-list'), historyCloseButton: $('history-close-button')
 };
 
 const hasPlaceholder = (value) => !value || value.includes('YOUR_');
@@ -501,7 +503,12 @@ function renderGraph() {
 
 function renderPreview(overrideItem) {
   if (!previewCalculator || !graphState) return;
-  const bounds = roomViewport || getViewport() || defaultViewportBounds;
+  // Capture the Preview's own view before setState() resets the calculator.
+  // The main graph and the editor preview have independent, local viewports.
+  const bounds = getViewport(previewCalculator) ||
+    roomViewport ||
+    getViewport(calculator) ||
+    defaultViewportBounds;
   try {
     applyManagerItemsToCalculator(previewCalculator, overrideItem, bounds);
   } catch (error) {
@@ -701,6 +708,112 @@ async function toggleItemVisibility(item, button) {
   }
 }
 
+
+function formatHistoryDate(value) {
+  if (!value) return 'Time unavailable';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? 'Time unavailable' : date.toLocaleString('zh-TW');
+}
+
+function summarizeHistorySnapshot(snapshot) {
+  if (!snapshot) return '—';
+  const content = snapshot.content || {};
+  if (snapshot.kind === 'expression') {
+    return String(content.latex || content.desmos?.latex || '(empty expression)');
+  }
+  if (snapshot.kind === 'slider') {
+    return String(content.variable || 'a') + ' = ' + String(content.value ?? '—');
+  }
+  if (snapshot.kind === 'note') {
+    return String(content.text || '').slice(0, 180) || '(empty note)';
+  }
+  if (snapshot.kind === 'table') {
+    return String((content.columns || content.desmos?.columns || []).length) + ' columns';
+  }
+  if (snapshot.kind === 'folder') return 'Folder';
+  return snapshot.kind || 'Item';
+}
+
+function renderEditHistory(entries) {
+  elements.historyList.replaceChildren();
+  if (!entries.length) {
+    const empty = document.createElement('div');
+    empty.className = 'history-empty';
+    empty.textContent = 'No history yet. New changes in this room will appear here.';
+    elements.historyList.appendChild(empty);
+    return;
+  }
+
+  for (const entry of entries) {
+    const card = document.createElement('article');
+    card.className = 'history-entry';
+
+    const heading = document.createElement('div');
+    heading.className = 'history-entry-heading';
+    const title = document.createElement('strong');
+    title.textContent = entry.itemTitle || 'Untitled item';
+    const action = document.createElement('span');
+    action.className = 'history-action history-action-' + (entry.action || 'updated');
+    action.textContent = ({ created: 'Created', updated: 'Edited', deleted: 'Deleted' })[entry.action] || 'Changed';
+    heading.append(title, action);
+
+    const byline = document.createElement('div');
+    byline.className = 'history-entry-byline';
+    byline.textContent = 'Edited by ' + (entry.editorName || 'Unknown') + ' · ' + formatHistoryDate(entry.changedAt);
+
+    card.append(heading, byline);
+    if (entry.action === 'updated' && entry.before && entry.after) {
+      const comparison = document.createElement('div');
+      comparison.className = 'history-entry-comparison';
+      const before = document.createElement('p');
+      before.textContent = 'Before: ' + summarizeHistorySnapshot(entry.before);
+      const after = document.createElement('p');
+      after.textContent = 'After: ' + summarizeHistorySnapshot(entry.after);
+      comparison.append(before, after);
+      card.appendChild(comparison);
+    } else {
+      const detail = document.createElement('p');
+      detail.className = 'history-entry-detail';
+      detail.textContent = summarizeHistorySnapshot(entry.after || entry.before);
+      card.appendChild(detail);
+    }
+    elements.historyList.appendChild(card);
+  }
+}
+
+async function loadEditHistory({ silent = false } = {}) {
+  if (!currentRoomId) return;
+  if (!silent) {
+    const loading = document.createElement('div');
+    loading.className = 'history-empty';
+    loading.textContent = 'Loading edit history…';
+    elements.historyList.replaceChildren(loading);
+  }
+  try {
+    const result = await callRpc('collab_manager_list_history', {
+      p_room_id: currentRoomId,
+      p_limit: 100
+    });
+    renderEditHistory(Array.isArray(result?.history) ? result.history : []);
+  } catch (error) {
+    console.error('Could not load edit history:', error);
+    const message = document.createElement('div');
+    message.className = 'history-empty history-error';
+    message.textContent = 'Could not load history: ' + (error.message || 'Unknown error');
+    elements.historyList.replaceChildren(message);
+  }
+}
+
+async function openHistoryWindow() {
+  if (!currentRoomId) return;
+  elements.historyModal.hidden = false;
+  await loadEditHistory();
+}
+
+function closeHistoryWindow() {
+  elements.historyModal.hidden = true;
+}
+
 function renderItemList() {
   elements.itemList.replaceChildren();
   const items = directChildren(currentFolderId);
@@ -785,7 +898,11 @@ function renderItemList() {
     else if (item.kind === 'slider') summary.textContent = (item.content?.variable || 'a') + ' = ' + (item.content?.value ?? 1);
     else if (item.kind === 'table') summary.textContent = (item.content?.columns || []).length + ' columns';
     else summary.textContent = directChildren(item.id).length + ' items';
-    main.append(typeBlock, title, summary);
+    const lastEdited = document.createElement('span');
+    lastEdited.className = 'manager-item-last-edited';
+    lastEdited.textContent = 'Last edited by ' + (item.updatedBy || 'Unknown') +
+      (item.updatedAt ? ' · ' + formatHistoryDate(item.updatedAt) : '');
+    main.append(typeBlock, title, summary, lastEdited);
 
     const actions = document.createElement('div');
     actions.className = 'manager-item-actions';
@@ -988,7 +1105,8 @@ async function saveItemOrder() {
     const result = await callRpc('collab_manager_reorder_items', {
       p_room_id: currentRoomId,
       p_parent_id: orderDraft.parentId,
-      p_item_ids: orderDraft.itemIds
+      p_item_ids: orderDraft.itemIds,
+      p_editor_name: activeCollaborator?.name || elements.displayName.value || 'Teammate'
     });
     managerRevision = Number(result?.revision || managerRevision);
     const reorderedIds = orderDraft.itemIds.slice();
@@ -1634,7 +1752,8 @@ async function deleteItem(item) {
   if (!await acquireItemLock(item.id)) return;
   try {
     const result = await callRpc('collab_manager_delete_item', {
-      p_room_id: currentRoomId, p_item_id: item.id, p_client_id: clientId
+      p_room_id: currentRoomId, p_item_id: item.id, p_client_id: clientId,
+      p_editor_name: activeCollaborator?.name || elements.displayName.value || 'Teammate'
     });
     managerRevision = Number(result?.revision || managerRevision);
     await releaseItemLock(item.id);
@@ -1692,7 +1811,8 @@ async function commitSliderValue(item, session) {
   const value = session.value;
   try {
     const result = await callRpc('collab_manager_update_slider', {
-      p_room_id: currentRoomId, p_item_id: item.id, p_value: value, p_client_id: clientId
+      p_room_id: currentRoomId, p_item_id: item.id, p_value: value, p_client_id: clientId,
+      p_editor_name: activeCollaborator?.name || elements.displayName.value || 'Teammate'
     });
     const updated = { ...item, content: result.content };
     const index = managerItems.findIndex((entry) => entry.id === item.id);
@@ -1759,7 +1879,10 @@ async function joinRoom(roomId) {
       config: { private: false, broadcast: { self: false, ack: true }, presence: { key: clientId } }
     });
     channel
-      .on('broadcast', { event: 'manager_changed' }, () => void loadManagerData({ silent: true }))
+      .on('broadcast', { event: 'manager_changed' }, () => {
+        void loadManagerData({ silent: true });
+        if (!elements.historyModal.hidden) void loadEditHistory({ silent: true });
+      })
       .on('broadcast', { event: 'manager_lock_changed' }, () => void loadManagerData({ silent: true }))
       .on('presence', { event: 'sync' }, updatePresence)
       .on('presence', { event: 'join' }, updatePresence)
@@ -2104,6 +2227,14 @@ elements.reorderItemsButton.addEventListener('click', openOrderScreen);
 elements.orderBackButton.addEventListener('click', closeOrderScreen);
 elements.orderCancelButton.addEventListener('click', closeOrderScreen);
 elements.orderSaveButton.addEventListener('click', saveItemOrder);
+elements.historyButton.addEventListener('click', () => void openHistoryWindow());
+elements.historyCloseButton.addEventListener('click', closeHistoryWindow);
+elements.historyModal.addEventListener('click', (event) => {
+  if (event.target === elements.historyModal) closeHistoryWindow();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !elements.historyModal.hidden) closeHistoryWindow();
+});
 window.addEventListener('pagehide', releaseClientLocksOnPageExit);
 window.addEventListener('beforeunload', releaseClientLocksOnPageExit);
 window.addEventListener('pageshow', () => {
@@ -2117,7 +2248,12 @@ elements.editorDeleteButton.addEventListener('click', async () => {
   if (!currentEditor || !window.confirm('Delete this item?')) return;
   const id = currentEditor.id;
   try {
-    await callRpc('collab_manager_delete_item', { p_room_id: currentRoomId, p_item_id: id, p_client_id: clientId });
+    await callRpc('collab_manager_delete_item', {
+      p_room_id: currentRoomId,
+      p_item_id: id,
+      p_client_id: clientId,
+      p_editor_name: activeCollaborator?.name || elements.displayName.value || 'Teammate'
+    });
     stopEditorHeartbeat();
     currentEditor = null;
     elements.editorScreen.hidden = true;
