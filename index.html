@@ -115,7 +115,10 @@
                       <div class="eyebrow small-eyebrow">Expression Manager</div>
                       <h2 id="current-folder-label">All Items</h2>
                     </div>
-                    <button id="reorder-items-button" class="button button-quiet">↕ Reorder</button>
+                    <div class="items-heading-actions">
+                      <button id="history-button" class="button button-quiet">◷ Edit History</button>
+                      <button id="reorder-items-button" class="button button-quiet">↕ Reorder</button>
+                    </div>
                   </div>
                   <div class="add-item-actions">
                     <button id="add-expression-button" class="button button-primary">＋ Expression</button>
@@ -192,6 +195,19 @@
               <p class="order-footnote">Only items at this level are shown. Open a Folder first to arrange its contents.</p>
             </div>
           </section>
+        </section>
+        <section id="history-modal" class="history-modal" hidden>
+          <div class="history-dialog" role="dialog" aria-modal="true" aria-labelledby="history-title">
+            <header class="history-dialog-header">
+              <div>
+                <div class="eyebrow small-eyebrow">ROOM ACTIVITY</div>
+                <h2 id="history-title">Edit History</h2>
+                <p>Recent changes and the collaborator who made each edit.</p>
+              </div>
+              <button id="history-close-button" class="button button-quiet" aria-label="Close edit history">✕</button>
+            </header>
+            <div id="history-list" class="history-list" aria-live="polite"></div>
+          </div>
         </section>
       </main>
 
