@@ -1608,7 +1608,7 @@ function buildEditorFields(item, kind) {
   } else if (kind === 'table') {
     addTextArea('table', tableTextFromContent(content), 'Table data', 'CSV or tab-separated values. First row = column names; following rows = data.');
   } else if (kind === 'slider') {
-    addInput('variable', 'text', content.variable || 'a', 'Variable name', { pattern: '[A-Za-z](?:_[A-Za-z0-9]|_\\\\{[A-Za-z0-9]+\\\\})?' });
+    addInput('variable', 'text', content.variable || 'a', 'Variable name', { pattern: '[A-Za-z](?:_[A-Za-z0-9]+|_\\\\{[A-Za-z0-9]+\\\\})?' });
     addInput('value', 'number', String(content.value ?? 1), 'Initial value');
     addInput('min', 'number', String(content.min ?? 0), 'Minimum');
     addInput('max', 'number', String(content.max ?? 10), 'Maximum');
@@ -1705,7 +1705,9 @@ async function saveEditor() {
       }
     }
     if (draft.kind === 'slider') {
-      if (!/^[A-Za-z](?:_[A-Za-z0-9]|_\\{[A-Za-z0-9]+\\})?$/.test(draft.content.variable)) {\n        throw new Error('Invalid variable name. Use a, r_1, or r_{11}. Commas are not allowed.');\n      }
+      if (!/^[A-Za-z](?:_[A-Za-z0-9]+|_\{[A-Za-z0-9]+\})?$/.test(draft.content.variable)) {
+        throw new Error('Invalid variable name. Use a, r_1, or r_{11}. Commas are not allowed.');
+      }
       if (!(draft.content.max > draft.content.min)) throw new Error('Maximum must be greater than minimum.');
       if (!(draft.content.step > 0)) throw new Error('Step must be greater than zero.');
       if (draft.content.value < draft.content.min || draft.content.value > draft.content.max) throw new Error('Initial value must be inside the slider bounds.');
