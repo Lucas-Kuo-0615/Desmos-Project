@@ -252,21 +252,13 @@ const DESMOS_RESERVED_SYMBOLS = new Set(['x', 'y', 'e', 'i', 'pi', 'theta', 'tau
 
 function normalizeVariableSymbol(symbol) {
   const value = String(symbol ?? '').trim();
-  // Braced multi-index names share a canonical comparison form:
-  // k_{1} -> k_1, r_{1,1} -> r_1,1.
-  return value.replace(/_\{([A-Za-z0-9]+(?:,[A-Za-z0-9]+)*)\}/g, '_$1');
-}
-
-function isValidSliderVariable(symbol) {
-  const value = String(symbol ?? '').trim();
-  // Preserve existing names and allow comma-separated braced subscripts.
-  return /^[A-Za-z][A-Za-z0-9_]*$/.test(value) ||
-    /^[A-Za-z]_\{[A-Za-z0-9]+(?:,[A-Za-z0-9]+)*\}$/.test(value);
+  // Desmos treats k_1 and k_{1} as the same indexed variable.
+  return value.replace(/_\{([A-Za-z0-9]+)\}/g, '_$1');
 }
 
 function assignmentSymbolFromLatex(latex) {
   const match = String(latex ?? '').trim().match(
-    /^([A-Za-z](?:_(?:\{[A-Za-z0-9]+(?:,[A-Za-z0-9]+)*\}|[A-Za-z0-9]))?)(?:\s*\([^=]*\))?\s*=/
+    /^([A-Za-z](?:_(?:\{[A-Za-z0-9]+\}|[A-Za-z0-9]))?)(?:\s*\([^=]*\))?\s*=/
   );
   return match?.[1] ? normalizeVariableSymbol(match[1]) : null;
 }
@@ -275,7 +267,8 @@ function collectDefinedSliderSymbols(items = []) {
   const defined = new Set();
   const add = (symbol) => {
     const value = normalizeVariableSymbol(symbol);
-    if (/^[A-Za-z](?:_[A-Za-z0-9]+(?:,[A-Za-z0-9]+)*)?$/.test(value)) defined.add(value);
+    // A slider may be a plain letter (k) or an indexed letter (k_1).
+    if (/^[A-Za-z](?:_[A-Za-z0-9]+)?$/.test(value)) defined.add(value);
   };
 
   for (const item of items) {
@@ -294,8 +287,8 @@ function missingSliderVariables(latex, items = managerItems) {
   if (!source.trim()) return [];
 
   // Remove LaTeX commands / text operators, then tokenize each letter and its
-  // optional subscript as one variable. Comma-separated braced indices such
-  // as r_{1,1} stay together as one distinct symbol.
+  // optional subscript as one variable. An unbraced LaTeX subscript consumes
+  // only its next character: k_1x is k_1 multiplied by x.
   const cleaned = source
     .replace(/\\operatorname\s*\{[^{}]*\}/g, ' ')
     .replace(/\\(?:mathrm|text|mathit)\s*\{[^{}]*\}/g, ' ')
@@ -307,7 +300,7 @@ function missingSliderVariables(latex, items = managerItems) {
   if (hasTheta) reserved.add('r');
 
   const defined = collectDefinedSliderSymbols(items);
-  const tokens = cleaned.match(/[A-Za-z](?:_(?:\{[A-Za-z0-9]+(?:,[A-Za-z0-9]+)*\}|[A-Za-z0-9]))?/g) || [];
+  const tokens = cleaned.match(/[A-Za-z](?:_(?:\{[A-Za-z0-9]+\}|[A-Za-z0-9]))?/g) || [];
   const candidates = new Set(tokens.map(normalizeVariableSymbol));
   return Array.from(candidates)
     .filter((symbol) => !reserved.has(symbol) && !defined.has(symbol))
@@ -1615,10 +1608,7 @@ function buildEditorFields(item, kind) {
   } else if (kind === 'table') {
     addTextArea('table', tableTextFromContent(content), 'Table data', 'CSV or tab-separated values. First row = column names; following rows = data.');
   } else if (kind === 'slider') {
-    addInput('variable', 'text', content.variable || 'a', 'Variable name', {
-      pattern: '[A-Za-z][A-Za-z0-9_]*|[A-Za-z]_\\{[A-Za-z0-9]+(,[A-Za-z0-9]+)*\\}',
-      placeholder: 'e.g. k_1 or r_{1,1}'
-    });
+    addInput('variable', 'text', content.variable || 'a', 'Variable name', { pattern: '[A-Za-z][A-Za-z0-9_]*' });
     addInput('value', 'number', String(content.value ?? 1), 'Initial value');
     addInput('min', 'number', String(content.min ?? 0), 'Minimum');
     addInput('max', 'number', String(content.max ?? 10), 'Maximum');
@@ -1715,9 +1705,7 @@ async function saveEditor() {
       }
     }
     if (draft.kind === 'slider') {
-      if (!isValidSliderVariable(draft.content.variable)) {
-        throw new Error('Use a variable such as k, k_1, k_{12}, or r_{1,1}.');
-      }
+      if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(draft.content.variable)) throw new Error('Use a variable name such as a or slider_1.');
       if (!(draft.content.max > draft.content.min)) throw new Error('Maximum must be greater than minimum.');
       if (!(draft.content.step > 0)) throw new Error('Step must be greater than zero.');
       if (draft.content.value < draft.content.min || draft.content.value > draft.content.max) throw new Error('Initial value must be inside the slider bounds.');
