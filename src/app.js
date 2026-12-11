@@ -258,7 +258,7 @@ function normalizeVariableSymbol(symbol) {
 
 function assignmentSymbolFromLatex(latex) {
   const match = String(latex ?? '').trim().match(
-    /^([A-Za-z](?:_\{?[A-Za-z0-9]+\}?)?)(?:\s*\([^=]*\))?\s*=/
+    /^([A-Za-z](?:_(?:\{[A-Za-z0-9]+\}|[A-Za-z0-9]))?)(?:\s*\([^=]*\))?\s*=/
   );
   return match?.[1] ? normalizeVariableSymbol(match[1]) : null;
 }
@@ -287,7 +287,8 @@ function missingSliderVariables(latex, items = managerItems) {
   if (!source.trim()) return [];
 
   // Remove LaTeX commands / text operators, then tokenize each letter and its
-  // optional subscript as one variable (k_1), rather than separate letters.
+  // optional subscript as one variable. An unbraced LaTeX subscript consumes
+  // only its next character: k_1x is k_1 multiplied by x.
   const cleaned = source
     .replace(/\\operatorname\s*\{[^{}]*\}/g, ' ')
     .replace(/\\(?:mathrm|text|mathit)\s*\{[^{}]*\}/g, ' ')
@@ -299,7 +300,7 @@ function missingSliderVariables(latex, items = managerItems) {
   if (hasTheta) reserved.add('r');
 
   const defined = collectDefinedSliderSymbols(items);
-  const tokens = cleaned.match(/[A-Za-z](?:_\{?[A-Za-z0-9]+\}?)?/g) || [];
+  const tokens = cleaned.match(/[A-Za-z](?:_(?:\{[A-Za-z0-9]+\}|[A-Za-z0-9]))?/g) || [];
   const candidates = new Set(tokens.map(normalizeVariableSymbol));
   return Array.from(candidates)
     .filter((symbol) => !reserved.has(symbol) && !defined.has(symbol))
