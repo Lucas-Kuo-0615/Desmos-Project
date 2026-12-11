@@ -250,18 +250,25 @@ const EXPRESSION_PRESET_GROUPS = [
 
 const DESMOS_RESERVED_SYMBOLS = new Set(['x', 'y', 'e', 'i', 'pi', 'theta', 'tau', 'infty']);
 
+function normalizeVariableSymbol(symbol) {
+  const value = String(symbol ?? '').trim();
+  // Desmos treats k_1 and k_{1} as the same indexed variable.
+  return value.replace(/_\{([A-Za-z0-9]+)\}/g, '_$1');
+}
+
 function assignmentSymbolFromLatex(latex) {
   const match = String(latex ?? '').trim().match(
-    /^([A-Za-z])(?:_\{?[A-Za-z0-9]+\}?)?(?:\s*\([^=]*\))?\s*=/
+    /^([A-Za-z](?:_\{?[A-Za-z0-9]+\}?)?)(?:\s*\([^=]*\))?\s*=/
   );
-  return match?.[1] || null;
+  return match?.[1] ? normalizeVariableSymbol(match[1]) : null;
 }
 
 function collectDefinedSliderSymbols(items = []) {
   const defined = new Set();
   const add = (symbol) => {
-    const value = String(symbol ?? '').trim();
-    if (/^[A-Za-z]$/.test(value)) defined.add(value);
+    const value = normalizeVariableSymbol(symbol);
+    // A slider may be a plain letter (k) or an indexed letter (k_1).
+    if (/^[A-Za-z](?:_[A-Za-z0-9]+)?$/.test(value)) defined.add(value);
   };
 
   for (const item of items) {
@@ -279,8 +286,8 @@ function missingSliderVariables(latex, items = managerItems) {
   const source = String(latex ?? '');
   if (!source.trim()) return [];
 
-  // Remove LaTeX command names and text operators while preserving symbols
-  // inside function arguments, fractions, and subscripts.
+  // Remove LaTeX commands / text operators, then tokenize each letter and its
+  // optional subscript as one variable (k_1), rather than separate letters.
   const cleaned = source
     .replace(/\\operatorname\s*\{[^{}]*\}/g, ' ')
     .replace(/\\(?:mathrm|text|mathit)\s*\{[^{}]*\}/g, ' ')
@@ -292,7 +299,8 @@ function missingSliderVariables(latex, items = managerItems) {
   if (hasTheta) reserved.add('r');
 
   const defined = collectDefinedSliderSymbols(items);
-  const candidates = new Set(cleaned.match(/[A-Za-z]/g) || []);
+  const tokens = cleaned.match(/[A-Za-z](?:_\{?[A-Za-z0-9]+\}?)?/g) || [];
+  const candidates = new Set(tokens.map(normalizeVariableSymbol));
   return Array.from(candidates)
     .filter((symbol) => !reserved.has(symbol) && !defined.has(symbol))
     .sort((a, b) => a.localeCompare(b));
